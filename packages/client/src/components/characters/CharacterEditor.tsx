@@ -211,6 +211,7 @@ import { ExportFormatDialog, type ExportFormatChoice } from "../ui/ExportFormatD
 import { useEditorSections } from "../../hooks/use-editor-sections";
 import { useMariCompanionEditor, useMariEditorFields } from "../../hooks/use-mari-editor-fields";
 import { useEditorLeaveSave } from "../../hooks/use-editor-leave-save";
+import { useEditorSaveState } from "../../hooks/use-editor-save-state";
 import { LazyEditorSection } from "../ui/LazyEditorSection";
 import { leaveWithoutSaving } from "../../lib/editor-leave";
 import { EditorSectionAnchor, EditorSectionJumps } from "../ui/EditorSectionJumps";
@@ -1005,6 +1006,31 @@ export function CharacterEditor() {
     saving || updateSheet.isPending || avatarUploading || lorebookEmbedding,
   );
 
+  // handleSave also resolves false when the save went through but the user typed during it; only a refusal or a
+  // failed request is a "Not saved". A saved card replaces loadedDataRef, so an unchanged baseline marks the failure.
+  const saveForState = async () => {
+    const loadedBefore = loadedDataRef.current;
+    const revision = editRevisionRef.current;
+    const saved = await handleSave();
+    if (saved || editRevisionRef.current === revision || loadedDataRef.current === loadedBefore) return saved;
+    return undefined;
+  };
+  const revertForm = useCallback(() => {
+    const loaded = loadedDataRef.current;
+    if (!loaded) return;
+    takenOverRef.current = null;
+    editRevisionRef.current += 1;
+    setFormData(structuredClone(loaded));
+    setCharacterComment((rawCharacter as ParsedCharacter | undefined)?.comment ?? "");
+    setDirtyState(false);
+  }, [rawCharacter, setFormData, setDirtyState]);
+  const saveState = useEditorSaveState({
+    dirty,
+    saving: saving || updateSheet.isPending || avatarUploading || lorebookEmbedding,
+    save: saveForState,
+    revert: revertForm,
+  });
+
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !characterId) return;
@@ -1354,8 +1380,7 @@ export function CharacterEditor() {
         ? { field: "first_mes", value: formData.first_mes ?? "" }
         : null;
 
-  const saveDisabled =
-    !dirty || unreadableOnboarding || saving || updateSheet.isPending || avatarUploading || lorebookEmbedding;
+  const saveDisabled = !saveState.canSave || unreadableOnboarding;
   const saveLabel = avatarUploading
     ? localizeUi("editor.save.uploading")
     : lorebookEmbedding
@@ -1554,7 +1579,8 @@ export function CharacterEditor() {
           saveLabel={saveLabel}
           saveDisabled={saveDisabled}
           saveButtonClassName={saveButtonClass}
-          onSave={handleSave}
+          onSave={() => void saveState.requestSave()}
+          saveState={saveState}
           contentRef={contentRef}
           workingOffscreen={workingOffscreen}
           onRevealWorkingField={revealWorkingField}
