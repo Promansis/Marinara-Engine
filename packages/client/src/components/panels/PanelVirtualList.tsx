@@ -49,6 +49,9 @@ interface PanelVirtualListProps {
   asList?: boolean;
 }
 
+/** False inside a `display: none` ancestor. */
+const isRendered = (el: Element) => el.getClientRects().length > 0;
+
 /**
  * One windowed list for the side panels. It scrolls inside the nearest scrollable ancestor (the panel's own
  * container), so several lists can share one container: each measures its own offset (`scrollMargin`) from the
@@ -98,7 +101,13 @@ export function PanelVirtualList({
     getItemKey: rowKey,
     estimateSize: () => estimateSize,
     // The default rounds to whole pixels, which drifts rows that have fractional heights.
-    measureElement: (el) => el.getBoundingClientRect().height,
+    // A hidden list (an editor section that is not open) measures 0: keep the last known height instead, or
+    // showing it again would "correct" the scroll by every row's height.
+    measureElement: (el, _entry, instance) => {
+      if (isRendered(el)) return el.getBoundingClientRect().height;
+      const index = instance.indexFromElement(el);
+      return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index);
+    },
     gap,
     overscan: 6,
     scrollMargin,
@@ -118,6 +127,7 @@ export function PanelVirtualList({
     if (!container) return;
     setScroller(container);
     const measure = () => {
+      if (!isRendered(listEl)) return;
       // A breakpoint can move the scrolling to another ancestor (a page that scrolls on phones, a pane on desktop).
       const current = findScrollParent(listEl) ?? container;
       setScroller(current);

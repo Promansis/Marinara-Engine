@@ -29,8 +29,6 @@ import {
 } from "./AppearanceImageTags";
 import { CardProseDescription, CardProseTextarea, type CardProseVariant } from "./CardProse";
 
-export type CardFieldsTabLabels = ReturnType<typeof useCardFieldGeneration>["labels"];
-
 export type CardFieldsTabFieldContext = {
   value: string;
   onChange: (value: string) => void;
@@ -81,8 +79,8 @@ export type CardFieldsTabProps = {
   imageAppearance: CardFieldsTabImageAppearance;
   alternatives: CardFieldAlternative[];
   onAlternativesChange: (alternatives: CardFieldAlternative[]) => void;
-  /** Persona derives jump labels from the generation labels; character's are static. */
-  renderJumps: (labels: CardFieldsTabLabels) => ReactNode;
+  /** Lays the fields out; `renderFields` renders the given fields in the `fields` order. */
+  children: (renderFields: (...keys: CardFieldKey[]) => ReactNode) => ReactNode;
   /** Content shown above the alternatives selector, e.g. variable chips. */
   renderFooter?: (key: CardFieldKey) => ReactNode;
   onTextareaRef?: (key: CardFieldKey, element: HTMLTextAreaElement | null) => void;
@@ -99,7 +97,7 @@ export function CardFieldsTab({
   imageAppearance,
   alternatives,
   onAlternativesChange,
-  renderJumps,
+  children,
   renderFooter,
   onTextareaRef,
   onFieldFocus,
@@ -241,14 +239,15 @@ export function CardFieldsTab({
 
   return (
     <>
-      {renderJumps(generation.labels)}
-      <div className="space-y-10">
-        {fields.map((field) => (
-          <EditorSectionAnchor key={field.key} id={field.sectionId}>
-            {renderField(field)}
-          </EditorSectionAnchor>
-        ))}
-      </div>
+      {children((...keys) =>
+        fields
+          .filter((field) => keys.includes(field.key))
+          .map((field) => (
+            <EditorSectionAnchor key={field.key} id={field.sectionId}>
+              {renderField(field)}
+            </EditorSectionAnchor>
+          )),
+      )}
     </>
   );
 }
