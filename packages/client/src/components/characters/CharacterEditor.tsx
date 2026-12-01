@@ -1050,6 +1050,7 @@ export function CharacterEditor() {
     setDirtyState(false);
   }, [rawCharacter, setFormData, setDirtyState]);
   const saveState = useEditorSaveState({
+    itemId: characterId,
     dirty,
     saving: saving || updateSheet.isPending || avatarUploading || lorebookEmbedding,
     save: saveForState,
