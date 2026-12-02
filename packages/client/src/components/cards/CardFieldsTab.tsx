@@ -6,7 +6,7 @@
  * role-only bodies (the character summary and greeting/onboarding dialogue)
  * through a field's `render`; variable chips stay at the callsite.
  */
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useTranslation as useUiTranslation } from "react-i18next";
 import { CARD_FIELD_KEYS } from "@marinara-engine/shared";
 import type {
@@ -14,6 +14,7 @@ import type {
   CardFieldDraft,
   CardFieldGenerationDraft,
   CardFieldKey,
+  WardrobeItem,
 } from "@marinara-engine/shared";
 
 import { CardFieldAlternatives } from "../characters/CardFieldAlternatives";
@@ -24,10 +25,13 @@ import {
   AppearanceTabHint,
   AppearanceTabs,
   changeImageTags,
+  changeNegativeImageTags,
+  NegativeImageTagsField,
   type AppearanceImageTagsState,
   type AppearanceTab,
 } from "./AppearanceImageTags";
 import { CardProseDescription, CardProseTextarea, type CardProseVariant } from "./CardProse";
+import { CardWardrobe } from "./CardWardrobe";
 
 export type CardFieldsTabFieldContext = {
   value: string;
@@ -81,6 +85,9 @@ export type CardFieldsTabProps = {
   onAlternativesChange: (alternatives: CardFieldAlternative[]) => void;
   /** Lays the fields out; `renderFields` renders the given fields in the `fields` order. */
   children: (renderFields: (...keys: CardFieldKey[]) => ReactNode) => ReactNode;
+  /** The card's wardrobe (#10061), shown right after Appearance. */
+  wardrobe: WardrobeItem[];
+  onWardrobeChange: (items: WardrobeItem[]) => void;
   /** Content shown above the alternatives selector, e.g. variable chips. */
   renderFooter?: (key: CardFieldKey) => ReactNode;
   onTextareaRef?: (key: CardFieldKey, element: HTMLTextAreaElement | null) => void;
@@ -98,6 +105,8 @@ export function CardFieldsTab({
   alternatives,
   onAlternativesChange,
   children,
+  wardrobe,
+  onWardrobeChange,
   renderFooter,
   onTextareaRef,
   onFieldFocus,
@@ -198,6 +207,11 @@ export function CardFieldsTab({
           footer={
             <>
               <AppearanceTabHint tab="imageTags" state={imageAppearance} />
+              <NegativeImageTagsField
+                enabled={imageAppearance.enabled}
+                value={imageAppearance.negative}
+                onChange={(next) => changeNegativeImageTags(imageAppearance, next)}
+              />
               {/* No variable chips: they insert into the Appearance prose, which this tab hides. */}
               {alternativesFooter}
             </>
@@ -243,9 +257,14 @@ export function CardFieldsTab({
         fields
           .filter((field) => keys.includes(field.key))
           .map((field) => (
-            <EditorSectionAnchor key={field.key} id={field.sectionId}>
-              {renderField(field)}
-            </EditorSectionAnchor>
+            <Fragment key={field.key}>
+              <EditorSectionAnchor id={field.sectionId}>{renderField(field)}</EditorSectionAnchor>
+              {field.key === "appearance" && (
+                <EditorSectionAnchor id={`${variant}-card-wardrobe`}>
+                  <CardWardrobe variant={variant} entityId={entityId} items={wardrobe} onChange={onWardrobeChange} />
+                </EditorSectionAnchor>
+              )}
+            </Fragment>
           )),
       )}
     </>

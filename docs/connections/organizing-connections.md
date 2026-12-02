@@ -2,6 +2,8 @@
 
 This guide covers keeping your accounts and models tidy in the **Connections** panel: collapsing, starring, moving, removing, folders, Shuffle, and export. To add an account, see [Connecting to an AI Provider](connecting-to-a-provider.md).
 
+On a computer, the **Connections** panel can float in its own window. It opens wide enough to show the **Jobs** page, a device or another model list next to the account list. See [Float a panel beside your work](../settings/settings-overview.md#float-a-panel-beside-your-work-computer).
+
 ## The account list
 
 Below the **Jobs** summary, the panel lists your accounts. Each account shows its picture, name, number of models, and address. When something needs your attention, the account says so next to its name: **Off**, **Needs key**, **Low balance** (less than 1 left in its currency), or **No credit left**. When Marinara can read an account's balance or plan usage, it shows them in **Edit account**, under **Usage and balance**. A model row shows the model's picture, its name, and badges such as the job it does (**Main**, **Agents**, **Images**), **Custom settings**, its price, or **Plan** for models included in a subscription. The **Built-in model** card sits under the **Jobs** summary. See [Built-in Model Setup](local-model.md).
@@ -89,7 +91,7 @@ Shuffle lets a chat pick a different model each time it writes a reply. Use it t
 
 Each reply then picks a random model from your Shuffle pool.
 
-If the model a reply picked fails and **Main** has an **If it fails** model, that model writes the reply instead. A notice names the model that failed and a short reason, such as "key rejected", "rate limited", or "not found". The reply keeps a small **Fallback** label. Tap it, or point at it, to see the same line again.
+If the model a reply picked fails and **Main** has an **If it fails** model, that model writes the reply instead. A notice names the model that failed and a short reason, such as "key rejected", "rate limited", or "not found", with the error code when the service sent one. The reply keeps a small **Fallback** label. Tap it, or point at it, to see the same line again.
 
 A pick in **Model for this chat** changes only that chat. To change the model for new chats, set **Main** in the **Jobs** summary.
 

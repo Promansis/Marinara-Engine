@@ -6409,6 +6409,9 @@ test(
         .locator("[data-message-id]")
         .filter({ hasText: "Original message with retained draft" });
       await expect(justSentMessage).toBeVisible();
+      // The row keeps its temporary id until the stream's message_saved event lands, which can come after the provider
+      // already has the request; an edit sent for the temporary id finds no message (nightly run 46562023409).
+      await expect(justSentMessage).not.toHaveAttribute("data-message-id", /^__optimistic_/);
       const justSentMessageId = await justSentMessage.getAttribute("data-message-id");
       expect(justSentMessageId).toBeTruthy();
       const stoppedRefreshGate = createDeferred();
@@ -6982,6 +6985,8 @@ test("empty focused chat composers keep keyboard swipe navigation", async ({ pag
     await seedUIState(page, {
       intuitiveSwipeNavigation: true,
       intuitiveSwipeRerollLatest: false,
+      // The chat can be the only Roleplay chat, and the first-chat help would take the composer's focus.
+      chatHelpSeenModes: ["conversation", "roleplay", "game"],
     });
     await page.addInitScript((chatId) => {
       localStorage.setItem("marinara-active-chat-id", chatId);
@@ -7136,6 +7141,8 @@ test("goto keeps stale CYOA choices out of the chat tail", async ({ page, reques
       messagesPerPage: 100,
       sidebarOpen: false,
       rightPanelOpen: false,
+      // The imported chat can be the only Roleplay chat, and the first-chat help would cover Send.
+      chatHelpSeenModes: ["conversation", "roleplay", "game"],
     });
     await page.addInitScript((chatId) => {
       localStorage.setItem("marinara-active-chat-id", chatId);
@@ -7188,6 +7195,8 @@ test("CYOA choices go to the message box when the add-to-message setting is on",
       sidebarOpen: false,
       rightPanelOpen: false,
       addCyoaChoicesToMessage: true,
+      // The imported chat can be the only Roleplay chat, and the first-chat help would cover the choices.
+      chatHelpSeenModes: ["conversation", "roleplay", "game"],
     });
     await page.addInitScript((chatId) => {
       localStorage.setItem("marinara-active-chat-id", chatId);
@@ -12653,7 +12662,7 @@ test(
 
     await expect(page.locator('[data-component="TopBar"]')).toBeVisible();
     await expect(page.getByRole("heading", { name: "What shall we cook tonight?" })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole("tab", { name: "Home", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel", { name: "Home", exact: true })).toBeVisible();
     // The fake URL bar is desktop chrome; the phone shell never renders it.
     if (testInfo.project.name.includes("mobile")) {
       await expect(page.locator('[data-component="HomeBrowserHub.AddressRow"]')).toHaveCount(0);
@@ -13006,7 +13015,7 @@ test("installed Home destinations appear as browser tabs without returning to th
   );
   if (mobile) {
     const tabList = page.locator('[data-component="HomeBrowserHub.TabList"]');
-    await expect(tabList.getByRole("tab")).toHaveCount(3);
+    await expect(tabList.getByRole("tab")).toHaveCount(2);
     const tabLayout = await tabList.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const tabs = Array.from(element.querySelectorAll<HTMLElement>('[role="tab"]'));
@@ -13044,7 +13053,7 @@ test("installed Home destinations appear as browser tabs without returning to th
     await expect(page.locator('[data-component="HomeBrowserHub.Address"]')).toContainText("marinara/noodle");
     await expect(page.locator('[data-component="HomeBrowserHub.Address"] img')).toHaveAttribute("src", "/favicon.png");
   }
-  await page.getByRole("tab", { name: "Home", exact: true }).click();
+  await page.locator('[data-component="TopBar"]').getByRole("button", { name: "Home", exact: true }).click();
   if (!mobile) await expect(page.locator('[data-component="HomeBrowserHub.Address"]')).toContainText("marinara/home");
   await expect(page.getByRole("heading", { name: "What shall we cook tonight?" })).toBeVisible();
   // Rotation must keep the same selected-label behavior, including package-provided tabs.
@@ -13069,9 +13078,14 @@ test("installed Home destinations appear as browser tabs without returning to th
         path: testInfo.outputPath(`home-tabs-${theme}-${size.width}.png`),
       });
       for (const name of ["Home", "Open Noodle and NoodleR"]) {
-        const selected = tabList.getByRole("tab", { name, exact: true });
+        // Home is the top bar's button, and its page leaves every tab unselected.
+        const selected =
+          name === "Home"
+            ? page.locator('[data-component="TopBar"]').getByRole("button", { name, exact: true })
+            : tabList.getByRole("tab", { name, exact: true });
         await selected.click();
-        await expect(selected).toHaveAttribute("aria-selected", "true");
+        if (name === "Home") await expect(tabList.locator('[aria-selected="true"]')).toHaveCount(0);
+        else await expect(selected).toHaveAttribute("aria-selected", "true");
         for (const tab of await tabList.getByRole("tab").all()) {
           const label = tab.locator(":scope > span.truncate");
           if (!mobile || (await tab.getAttribute("aria-selected")) === "true") {
@@ -13123,7 +13137,8 @@ test("installed Home destinations appear as browser tabs without returning to th
   await page.reload();
   const tabMenuTrigger = page.getByRole("button", { name: "Show all experiences" });
   await expect(tabMenuTrigger).toBeVisible();
-  await expect(tabList.getByRole("tab")).toHaveCount(1);
+  // On Home the folded row holds no tab: Home itself is the top bar's button.
+  await expect(tabList.getByRole("tab")).toHaveCount(0);
   for (const size of mobile
     ? [
         { width: 390, height: 844 },
@@ -17962,6 +17977,11 @@ test("World Maps stays in Agents and Chat Settings", async ({ page, request }, t
     await expect(page.getByTestId("hierarchical-maps-detail")).toContainText(
       "roleplay Hierarchical Maps Agent Menu Smoke",
     );
+    // #9968: the agent page covers the chat on desktop, so the open chat reaches it without ChatArea, as after a reload.
+    await page.reload();
+    await expect(page.getByTestId("hierarchical-maps-detail")).toContainText(
+      "roleplay Hierarchical Maps Agent Menu Smoke",
+    );
     await expect(page.getByText("System Prompt", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Back to Agents" }).click();
     await expect(page.getByTestId("hierarchical-maps-detail")).toHaveCount(0);
@@ -18578,18 +18598,24 @@ test("Professor Mari transcript preserves server message order after reload", as
 
   const assertTurnOrder = async () => {
     const transcript = page.locator('[data-component="HomeProfessorMariChat.Transcript"]');
-    const offsets = await Promise.all(
-      turns.map(async ({ content }) => {
-        const message = transcript.getByText(content, { exact: true });
-        await expect(message).toBeVisible();
-        return message.evaluate((node) => {
-          let index = 0;
-          let cursor: Node | null = node;
-          while ((cursor = cursor.previousSibling)) index += 1;
-          return node.getBoundingClientRect().top + index / 1_000;
-        });
-      }),
-    );
+    const messages = turns.map(({ content }) => transcript.getByText(content, { exact: true }));
+    for (const message of messages) await expect(message).toBeVisible();
+    // #9968: the turns can show before her transcript lands on its newest line (landProfessorMariTranscript).
+    // Read every position in one call: separate reads can fall on both sides of that scroll.
+    const offsets = await messages
+      .reduce((all, message) => all.or(message))
+      .evaluateAll(
+        (nodes, contents) =>
+          contents.map((content) => {
+            const node = nodes.find((candidate) => candidate.textContent === content);
+            if (!node) throw new Error(`"${content}" is not in her transcript`);
+            let index = 0;
+            let cursor: Node | null = node;
+            while ((cursor = cursor.previousSibling)) index += 1;
+            return node.getBoundingClientRect().top + index / 1_000;
+          }),
+        turns.map(({ content }) => content),
+      );
     expect(offsets).toEqual([...offsets].sort((left, right) => left - right));
   };
 
@@ -21338,7 +21364,6 @@ test("home browser hub scales cleanly and opens FAQ as a bookmark window", async
       .first()
       .click();
     await expect(page.locator('[data-component="GlobalOmnibar"]')).toBeHidden();
-    await page.getByRole("tab", { name: "Home", exact: true }).click();
     await expect(feed).toHaveAttribute("data-home-grid-columns", "4");
     expect(await content.evaluate((element) => element.scrollHeight <= element.clientHeight + 2)).toBeTruthy();
     const restoredWidgetWidths = await Promise.all(
@@ -21615,7 +21640,7 @@ test("Home lifecycle stays bounded across repeated tab and chat navigation", asy
       await page.getByRole("tab", { name: "Professor", exact: true }).click();
       await expect(professorWindow).toBeVisible();
       await expect(page.locator('[data-component="HomeBrowserHub.Address"]')).toContainText("marinara/home");
-      await expect(page.getByRole("tab", { name: "Home", exact: true })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("tabpanel", { name: "Home", exact: true })).toBeVisible();
     };
     const closeProfessor = async () => {
       await omnibar.getByRole("button", { name: "Close", exact: true }).click();
@@ -21625,7 +21650,6 @@ test("Home lifecycle stays bounded across repeated tab and chat navigation", asy
       for (let index = 0; index < count; index += 1) {
         await openProfessor();
         await closeProfessor();
-        await page.getByRole("tab", { name: "Home", exact: true }).click();
         await expect(page.locator('[data-component="HomeBrowserHub.HomePage"]')).toBeVisible();
       }
     };
@@ -21667,7 +21691,6 @@ test("Home lifecycle stays bounded across repeated tab and chat navigation", asy
     await expect(page.locator('[data-component="HomeBrowserHub.HomePage"]')).toHaveCount(1);
     await closeProfessor();
     await expect.poll(readIntervals).toBeLessThanOrEqual(baseline.lifecycle.intervals);
-    await page.getByRole("tab", { name: "Home", exact: true }).click();
     await expect(page.locator('[data-component="HomeBrowserHub.HomePage"]')).toBeVisible();
 
     await cycleInternalTabs(10);

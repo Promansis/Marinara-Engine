@@ -181,6 +181,8 @@ import {
   normalizeSpriteExpressionLabel,
   normalizeRpgStatPools,
   normalizeCardFieldAlternatives,
+  normalizeWardrobeItems,
+  type WardrobeItem,
   type CardFieldAlternative,
   type CharacterData,
   type ConvoBehaviorConfig,
@@ -301,6 +303,7 @@ interface PersonaFormData {
   versioningEnabled: boolean;
   creatorNotes: string;
   cardFieldAlternatives: CardFieldAlternative[];
+  wardrobe: { items: WardrobeItem[] };
   summary: string;
   mes_example: string;
   description: string;
@@ -313,6 +316,8 @@ interface PersonaFormData {
    *  `appearance` in image prompts while `imageAppearanceEnabled` is on. */
   imageAppearanceEnabled: boolean;
   imageAppearance: string;
+  /** Negative image tags (#10009), under the same checkmark. */
+  imageNegativeTags: string;
   characterSheetImageId: string | null;
   useCharacterSheetAsReference: boolean;
   nameColor: string;
@@ -429,6 +434,7 @@ function personaFormFromPersona(persona: Persona): PersonaFormData {
     versioningEnabled: persona.versioningEnabled !== false,
     creatorNotes: persona.creatorNotes ?? "",
     cardFieldAlternatives: normalizeCardFieldAlternatives(persona.cardFieldAlternatives),
+    wardrobe: { items: normalizeWardrobeItems(persona.wardrobe) },
     summary: persona.summary ?? "",
     mes_example: persona.mes_example ?? "",
     description: persona.description,
@@ -439,6 +445,7 @@ function personaFormFromPersona(persona: Persona): PersonaFormData {
     publicFace: persona.publicFace ?? "",
     imageAppearanceEnabled: persona.imageAppearanceEnabled === true,
     imageAppearance: persona.imageAppearance ?? "",
+    imageNegativeTags: persona.imageNegativeTags ?? "",
     characterSheetImageId: persona.characterSheetImageId ?? null,
     useCharacterSheetAsReference: persona.useCharacterSheetAsReference === true,
     nameColor: persona.nameColor ?? "",
@@ -2263,6 +2270,7 @@ export function PersonaEditor() {
           formData,
           formData.appearance || formData.description || formData.personality,
         )}
+        negativeTags={formData.imageAppearanceEnabled ? formData.imageNegativeTags.trim() : ""}
         defaultAvatarUrl={avatarPreview}
         onClose={() => setAvatarGeneratorOpen(false)}
         onUseAvatar={handleGeneratedAvatar}
@@ -4002,6 +4010,8 @@ const PERSONA_VERSION_COMPARE_FIELDS: Array<{ key: keyof PersonaCardSnapshot; la
   { key: "publicFace", label: "Public Face", labelKey: "chat.settings.inlineEditor.fields.publicFace" },
   { key: "imageAppearance", label: "Image Appearance Override" },
   { key: "imageAppearanceEnabled", label: "Use Image Appearance Override" },
+  { key: "imageNegativeTags", label: "Negative Image Tags", labelKey: "ui.cards.appearanceImageTags.negativeTags" },
+  { key: "wardrobe", label: "Wardrobe", labelKey: "ui.cards.wardrobe.title" },
   { key: "characterSheetImageId", label: "Character Sheet" },
   { key: "useCharacterSheetAsReference", label: "Use Character Sheet as Reference" },
   { key: "avatarCrop", label: "Avatar Crop" },
@@ -4024,6 +4034,7 @@ function buildCurrentPersonaSnapshot(formData: PersonaFormData): PersonaCardSnap
     versioningEnabled: String(formData.versioningEnabled),
     creatorNotes: formData.creatorNotes,
     cardFieldAlternatives: JSON.stringify(formData.cardFieldAlternatives),
+    wardrobe: JSON.stringify(formData.wardrobe),
     summary: formData.summary,
     mes_example: formData.mes_example,
     description: formData.description,
@@ -4034,6 +4045,7 @@ function buildCurrentPersonaSnapshot(formData: PersonaFormData): PersonaCardSnap
     publicFace: formData.publicFace,
     imageAppearanceEnabled: String(formData.imageAppearanceEnabled),
     imageAppearance: formData.imageAppearance,
+    imageNegativeTags: formData.imageNegativeTags,
     characterSheetImageId: formData.characterSheetImageId ?? "",
     useCharacterSheetAsReference: String(formData.useCharacterSheetAsReference),
     avatarCrop: formData.avatarCrop ? JSON.stringify(formData.avatarCrop) : "",
@@ -4561,9 +4573,13 @@ function PersonaCardTab({
         onToggle: (enabled) => updateField("imageAppearanceEnabled", enabled),
         value: formData.imageAppearance,
         onChange: (value) => updateField("imageAppearance", value),
+        negative: formData.imageNegativeTags,
+        onNegativeChange: (value) => updateField("imageNegativeTags", value),
         mariField: "imageAppearance",
       }}
       alternatives={formData.cardFieldAlternatives}
+      wardrobe={formData.wardrobe.items}
+      onWardrobeChange={(items) => updateField("wardrobe", { items })}
       onAlternativesChange={(next) => updateField("cardFieldAlternatives", next)}
     >
       {(renderFields) => (

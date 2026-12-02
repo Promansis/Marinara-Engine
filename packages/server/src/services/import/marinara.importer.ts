@@ -1,4 +1,5 @@
 import { restoreSpriteCatalog } from "../sprites/sprite-catalog.js";
+import { personaWriteFromEncoded } from "../personas/persona-card-storage.js";
 import {
   decodeLorebookImages,
   saveDecodedLorebookImages,
@@ -16,7 +17,7 @@ import {
 import type { DB } from "../../db/connection.js";
 import { readGalleryTagPayload } from "../image/gallery-tag-payload.js";
 import { inArray } from "../../db/file-query.js";
-import { characters, chats, personas } from "../../db/schema/index.js";
+import { characters, chats } from "../../db/schema/index.js";
 import {
   canReparentFolder,
   unassignCardFieldAlternatives,
@@ -163,10 +164,23 @@ function readLinkIds(ids: unknown, legacyId: unknown): string[] {
 }
 
 /** The given IDs that name a row of `table` on this install, in their original order. */
-async function keepLocalIds(db: DB, table: typeof characters | typeof personas | typeof chats, ids: string[]) {
+async function keepLocalIds(db: DB, table: typeof characters | typeof chats, ids: string[]) {
   if (ids.length === 0) return [];
   const rows = await db.select({ id: table.id }).from(table).where(inArray(table.id, ids));
   const local = new Set(rows.map((row) => row.id));
+  return ids.filter((id) => local.has(id));
+}
+
+/** The given IDs that name a card of this install filed in `library`, in their original order. */
+async function keepLocalCardIds(db: DB, library: "character" | "persona", ids: string[]) {
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: characters.id, library: characters.library })
+    .from(characters)
+    .where(inArray(characters.id, ids));
+  const local = new Set(
+    rows.filter((row) => (row.library === "persona" ? "persona" : "character") === library).map((row) => row.id),
+  );
   return ids.filter((id) => local.has(id));
 }
 
@@ -721,6 +735,7 @@ async function importPersona(data: unknown, db: DB) {
     // so a persona round-trip lost the switch and the text.
     ...(typeof d.imageAppearanceEnabled === "boolean" ? { imageAppearanceEnabled: d.imageAppearanceEnabled } : {}),
     ...(typeof d.imageAppearance === "string" ? { imageAppearance: d.imageAppearance } : {}),
+    ...(typeof d.imageNegativeTags === "string" ? { imageNegativeTags: d.imageNegativeTags } : {}),
   };
   for (const field of [
     "comment",
@@ -753,11 +768,14 @@ async function importPersona(data: unknown, db: DB) {
   const useCharacterSheetAsReference =
     d.useCharacterSheetAsReference === true || d.useCharacterSheetAsReference === "true";
   const result = await storage.createPersona(
-    name,
-    description,
-    undefined,
-    { ...extra, characterSheetImageId: null, useCharacterSheetAsReference: "false" },
-    timestampOverrides,
+    personaWriteFromEncoded({
+      ...extra,
+      name,
+      description,
+      characterSheetImageId: null,
+      useCharacterSheetAsReference: "false",
+    }),
+    { timestampOverrides },
   );
   if (result?.id) {
     let avatar: SavedAvatar | null = null;
@@ -781,7 +799,10 @@ async function importPersona(data: unknown, db: DB) {
       if (characterSheetImageId) {
         await storage.updatePersona(
           result.id,
-          { characterSheetImageId, useCharacterSheetAsReference: String(useCharacterSheetAsReference) },
+          personaWriteFromEncoded({
+            characterSheetImageId,
+            useCharacterSheetAsReference: String(useCharacterSheetAsReference),
+          }),
           { skipVersionSnapshot: true },
         );
       }
@@ -817,8 +838,9 @@ async function importLorebookPayload(data: unknown, db: DB) {
   const scope = readLorebookScope(lb.scope);
   const legacyChatId = typeof lb.chatId === "string" ? lb.chatId : null;
   const [characterIds, personaIds, localChatIds] = await Promise.all([
-    keepLocalIds(db, characters, readLinkIds(lb.characterIds, lb.characterId)),
-    keepLocalIds(db, personas, readLinkIds(lb.personaIds, lb.personaId)),
+    // Personas are cards in `characters` since storage format 12 (#10015): each link keeps its own library.
+    keepLocalCardIds(db, "character", readLinkIds(lb.characterIds, lb.characterId)),
+    keepLocalCardIds(db, "persona", readLinkIds(lb.personaIds, lb.personaId)),
     keepLocalIds(db, chats, legacyChatId ? [...scope.chatIds, legacyChatId] : scope.chatIds),
   ]);
   const scopeChatIds = scope.chatIds.filter((chatId) => localChatIds.includes(chatId));

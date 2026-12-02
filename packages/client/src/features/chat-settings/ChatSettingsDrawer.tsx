@@ -8,6 +8,7 @@ import { useTranslation, useTranslation as useUiTranslation } from "react-i18nex
 import { toast } from "sonner";
 import { ChatBranchesPanel } from "./ChatBranchesPanel";
 import { ChatMessageSearch } from "./ChatMessageSearch";
+import { ChatSettingsFind } from "./ChatSettingsFind";
 import { ChatWindowFavoriteButton } from "./ChatWindowFavoriteButton";
 import { listCombatStyles, resolveCombatStyle } from "../../components/game/combat-styles";
 import { AgentActivitySection } from "../../components/agents/AgentActivitySection";
@@ -40,6 +41,7 @@ import { LocationBackgroundPins } from "./LocationBackgroundPins";
 import { MakeBackgroundVersion } from "./MakeBackgroundVersion";
 import { AdvancedParametersSection } from "./sections/AdvancedParametersSection";
 import { CardFieldAlternativesSection } from "./sections/CardFieldAlternativesSection";
+import { WardrobeSection } from "./sections/WardrobeSection";
 import { ChatNameSection } from "./sections/ChatNameSection";
 import { ChatVariablesSection } from "./sections/ChatVariablesSection";
 import { ScopedRegexSection } from "./sections/ScopedRegexSection";
@@ -743,26 +745,26 @@ export function ChatSettingsDrawer({
   }, [characters]);
 
   // Every character in this chat whose card can build a persona from interactive
-  // onboarding. Roleplay only: the Roleplay wizard is what asks onboarding, and
-  // Game Mode's party uses a separate picker. The wizard offers exactly the same
-  // rows (`canBuildPersona`), so a card is offered here under the same rule.
+  // onboarding. Roleplay and Conversation, like their setup wizards; Game Mode's
+  // party uses a separate picker. The wizards offer exactly the same rows
+  // (`canBuildPersona`), so a card is offered here under the same rule.
   const onboardingPersonaTemplates = useMemo(() => {
-    if (isGame || isConversation) return [];
+    if (isGame) return [];
     return chatCharIds.flatMap((characterId) => {
       const character = characters.find((entry) => entry.id === characterId);
       const cardOnboarding = onboardingByCharacterId.get(characterId);
       if (!character || !cardOnboarding || !canBuildPersona(cardOnboarding.onboarding)) return [];
       return [{ character, cardOnboarding }];
     });
-  }, [characters, chatCharIds, isConversation, isGame, onboardingByCharacterId]);
+  }, [characters, chatCharIds, isGame, onboardingByCharacterId]);
 
   // The characters whose cards declare questions the CURRENT no-answer context
   // makes relevant: exactly the rule the wizard uses to decide whether to ask a
   // card at all. The marker on a Characters row opens this card's questions alone,
   // so an answer can be changed or restored after the setup wizard is gone.
-  // Roleplay only, like the persona rows above.
+  // Not in Game Mode, like the persona rows above.
   const onboardingCardQuestionTargets = useMemo(() => {
-    if (isGame || isConversation) return [];
+    if (isGame) return [];
     return chatCharIds.flatMap((characterId) => {
       const character = characters.find((entry) => entry.id === characterId);
       const cardOnboarding = onboardingByCharacterId.get(characterId);
@@ -771,7 +773,7 @@ export function ChatSettingsDrawer({
       if (questions.length === 0) return [];
       return [{ character, cardOnboarding }];
     });
-  }, [characters, chatCharIds, isConversation, isGame, onboardingByCharacterId]);
+  }, [characters, chatCharIds, isGame, onboardingByCharacterId]);
   // Lookup for the row render; the list is rebuilt only when the roster changes.
   const onboardingCardQuestionsById = useMemo(
     () => new Map(onboardingCardQuestionTargets.map((entry) => [entry.character.id, entry])),
@@ -1005,11 +1007,12 @@ export function ChatSettingsDrawer({
         {
           onSuccess: () => {
             syncGamePartyMetadata(current);
-            // Skip auto-greeting for conversation mode
-            if (isConversation) return;
             const char = characters.find((c) => c.id === charId);
             if (!char) return;
-            const { greetings, dialogueColor } = readCharacterGreetings(char.data);
+            // A DM has no greeting, but the card's questions are still asked.
+            const { greetings, dialogueColor } = isConversation
+              ? { greetings: [], dialogueColor: undefined }
+              : readCharacterGreetings(char.data);
             // The card's questions (if any) open first; the effect below then shows the greeting.
             setPendingAddedCard({
               charId,
@@ -1128,8 +1131,6 @@ export function ChatSettingsDrawer({
     updateChat.mutate({ id: chat.id, connectionId });
   };
 
-  const [editingName, setEditingName] = useState(false);
-  const [nameVal, setNameVal] = useState(chat.name);
   const [showCharPicker, setShowCharPicker] = useState(false);
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
   const [showSummariesModal, setShowSummariesModal] = useState(false);
@@ -1362,8 +1363,6 @@ export function ChatSettingsDrawer({
     continueAddedCardGreeting(onboardingQuestionsCharacterId);
     setOnboardingQuestionsCharacterId(null);
   }, [continueAddedCardGreeting, onboardingQuestionsCharacterId]);
-  const [scenePromptExpanded, setScenePromptExpanded] = useState(false);
-  const [scenePromptDraft, setScenePromptDraft] = useState(metadata.sceneSystemPrompt ?? "");
   const [gameSpecialInstructionsDraft, setGameSpecialInstructionsDraft] = useState(
     (metadata.gameSpecialInstructions as string) ?? "",
   );
@@ -1457,13 +1456,6 @@ export function ChatSettingsDrawer({
     // A modeless editor must not silently retarget another chat's profile.
     setProfileBuilder(null);
   }, [chat.id]);
-
-  const saveName = () => {
-    if (nameVal.trim() && nameVal !== chat.name) {
-      updateChat.mutate({ id: chat.id, name: nameVal.trim() });
-    }
-    setEditingName(false);
-  };
 
   const agentRenderers = createAgentSettingsRenderers(chatAgents, {
     chat,
@@ -1665,7 +1657,6 @@ export function ChatSettingsDrawer({
   const charactersSectionProps = {
     chat,
     chatMode,
-    isConversation,
     characters,
     chatCharIds,
     chatCharacterCount,
@@ -1779,6 +1770,9 @@ export function ChatSettingsDrawer({
             "@container flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-[calc(1rem+var(--mari-safe-area-inset-bottom,env(safe-area-inset-bottom)))]",
           )}
         >
+          {/* Search this chat's settings, and the sections pinned to Quick Access (#9955). */}
+          <ChatSettingsFind mode={chatMode} />
+
           {/* Settings profile bar — hidden in Game Mode. Scene chats keep it, but scene instructions stay chat-owned. */}
           {modeSettingsSurfaces.showSettingsProfiles && (
             <SettingsProfilesSection
@@ -1817,17 +1811,13 @@ export function ChatSettingsDrawer({
             />
           )}
 
+          {/* Sections that seed a draft once from this chat's text are keyed by the chat, so switching chats never
+              carries one chat's draft into the next (#9967). Sibling keys must differ, so each names its section. */}
           <ChatNameSection
+            key={`chat-name:${chat.id}`}
             chatId={chat.id}
             chatName={chat.name}
-            editingName={editingName}
-            nameValue={nameVal}
-            onBeginEdit={() => {
-              setNameVal(chat.name);
-              setEditingName(true);
-            }}
-            onNameValueChange={setNameVal}
-            onSaveName={saveName}
+            onRename={(name) => updateChat.mutate({ id: chat.id, name })}
           />
 
           {chatTools && (
@@ -1997,8 +1987,12 @@ export function ChatSettingsDrawer({
           {/* Card field alternatives — hidden when no card in this chat has any */}
           <CardFieldAlternativesSection chat={chat} characters={characters} personas={personas} />
 
+          {/* Wardrobe (#10061) — hidden when no card in this chat has one */}
+          <WardrobeSection chat={chat} characters={characters} personas={personas} />
+
           {/* Every existing and new multi-character chat gets this section. Missing mode metadata means Grouped. */}
           <GroupChatSection
+            key={`group-chat:${chat.id}`}
             sectionId={`${chatMode}-group-chat`}
             visible={chatCharIds.length > 1 && modeSettingsSurfaces.showGroupChatControls}
             chat={chat}
@@ -2319,12 +2313,9 @@ export function ChatSettingsDrawer({
           {/* Scene System Prompt — shown only for scene-created chats */}
           {metadata.sceneSystemPrompt && (
             <SceneInstructionsSection
-              expanded={scenePromptExpanded}
+              key={`scene-instructions:${chat.id}`}
               storedValue={metadata.sceneSystemPrompt as string}
-              value={scenePromptDraft}
               onCommit={(sceneSystemPrompt) => updateMeta.mutate({ id: chat.id, sceneSystemPrompt })}
-              onExpandedChange={setScenePromptExpanded}
-              onValueChange={setScenePromptDraft}
             />
           )}
 

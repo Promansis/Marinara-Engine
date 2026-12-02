@@ -96,9 +96,14 @@ A character without a personal voice uses the voice of a card with a matching na
 Narration is text no single character speaks, such as scene description or a game master's lines.
 
 1. In **Narrator voice**, turn on **Use separate narrator voice**.
-2. Pick a voice.
+2. Leave **Narrator source** on **Same as character voices**, or pick another voice model for narration.
+3. Pick a voice.
 
-It is used when a line's speaker is Narrator, GM, Game Master or System, in Roleplay and Conversation messages, and for Game Mode narration with no named speaker. With ElevenLabs, pick a narrator voice here. If you leave it empty, narration falls back only when a global voice is set.
+It is used when a line's speaker is Narrator, GM, Game Master or System, in Roleplay and Conversation messages, for the narration that **Roleplay speaker extractor** separates from dialogue, and for Game Mode narration with no named speaker. With ElevenLabs, pick a narrator voice here. If you leave it empty, narration falls back only when a global voice is set.
+
+**Narrator source** lists the voice models of your Audio accounts and the voice services that the **Voice** picker marks **This device**, such as **Local PocketTTS** and, once a built-in voice model is downloaded, **Built-in model (TTS)**. Narration then speaks through that source and the voice you pick below it, while characters and personas keep the main voice model. For example, the built-in model can read narration for free while ElevenLabs reads the dialogue. If you leave the voice empty, narration uses that source's default voice. ElevenLabs has none of its own, so for ElevenLabs pick a voice here or set **Default voice** on its model. Without one, narration goes back to the character voices' model.
+
+If that account is deleted or that source is no longer offered, for example after the built-in model is removed, narration goes back to the character voices' model and narrator voice. **Voice settings** says so under **Narrator source** until you choose another source.
 
 ### Random NPC voices (Game Mode only)
 
@@ -138,6 +143,16 @@ Auto-play fires once, on the newest reply, when it finishes. It does not re-read
 
 In Roleplay, voice preparation starts as soon as the main reply is saved. If an enabled agent rewrites the reply, such as Prose Guardian, Marinara waits for the final text.
 
+### Roleplay sound cues
+
+When Auto-play or **Speak** reads a Roleplay reply, each sound from **Sound Cues** plays where the character wrote it, between two spoken lines. A line with a sound in the middle is read in two parts, with the sound between them. The next line does not wait for the sound to end.
+
+- If a sound is still being made, the reading waits for it, for up to 20 seconds. If it fails, the reading goes on without it.
+- With **Only read dialogues** on, a sound in narration that is not read plays before the next spoken line.
+- Older replies saved no place for their sounds, so **Speak** reads them without sounds.
+
+When nothing reads the reply, each sound plays as soon as it is ready.
+
 ### Text filters and emotion directions
 
 These filters apply to manual playback and auto-play, including Game narration and Roleplay speaker extraction. Code blocks are skipped by default. The other two start off.
@@ -153,6 +168,7 @@ Turn on **Roleplay speaker extractor** to see **Enable emotion indicators**. It 
 Once a model is on the **Voice** job, a **Speak** button (a microphone icon) appears in the toolbar under each character or narrator message.
 
 - Click **Speak** to read it. The button shows a loading state while it fetches audio.
+- With **Roleplay speaker extractor** on, **Speak** on a Roleplay reply first asks the extractor who says each line, unless Auto-play already did. That is one extra request, and the loading state covers the wait.
 - Click it again while it plays to stop. The tooltip reads **Stop speaking**.
 - A message with no readable text, such as only an image, shows **No dialogue to speak** and stays disabled.
 

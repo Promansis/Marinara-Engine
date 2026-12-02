@@ -2,6 +2,7 @@ import {
   normalizeConvoBehavior,
   normalizeNameAliases,
   normalizeCardFieldAlternatives,
+  normalizeWardrobeItems,
   normalizeAvatarCrop,
   normalizePersonaStats,
   normalizePersonaStringArray,
@@ -19,6 +20,7 @@ export function projectPersona(row: PersonaStorageRow): Persona {
   return {
     id: stringValue(row.id),
     cardFieldAlternatives: normalizeCardFieldAlternatives(row.cardFieldAlternatives),
+    wardrobe: { items: normalizeWardrobeItems(row.wardrobe) },
     name: stringValue(row.name),
     comment: stringValue(row.comment),
     creator: stringValue(row.creator),
@@ -36,6 +38,7 @@ export function projectPersona(row: PersonaStorageRow): Persona {
     publicFace: stringValue(row.publicFace) || undefined,
     imageAppearanceEnabled: row.imageAppearanceEnabled === "true",
     imageAppearance: stringValue(row.imageAppearance),
+    imageNegativeTags: stringValue(row.imageNegativeTags),
     avatarPath: typeof row.avatarPath === "string" ? row.avatarPath : null,
     characterSheetImageId: typeof row.characterSheetImageId === "string" ? row.characterSheetImageId : null,
     useCharacterSheetAsReference: row.useCharacterSheetAsReference === "true",
@@ -82,6 +85,7 @@ export function encodePersonaUpdate(input: PersonaUpdateInput): EncodedPersonaUp
     "appearance",
     "publicFace",
     "imageAppearance",
+    "imageNegativeTags",
     "nameColor",
     "dialogueColor",
     "boxColor",
@@ -105,6 +109,8 @@ export function encodePersonaUpdate(input: PersonaUpdateInput): EncodedPersonaUp
     encoded.personaStats = input.personaStats === null ? "" : encodeStructured(input.personaStats);
   if (Object.hasOwn(input, "cardFieldAlternatives"))
     encoded.cardFieldAlternatives = encodeStructured(input.cardFieldAlternatives);
+  if (Object.hasOwn(input, "wardrobe"))
+    encoded.wardrobe = encodeStructured({ items: normalizeWardrobeItems(input.wardrobe) });
   if (Object.hasOwn(input, "tags")) encoded.tags = encodeStructured(input.tags);
   if (Object.hasOwn(input, "savedStatusOptions"))
     encoded.savedStatusOptions = encodeStructured(input.savedStatusOptions);

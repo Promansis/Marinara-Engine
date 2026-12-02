@@ -4,9 +4,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { preloadedLazy } from "../../lib/preloaded-lazy";
 import { DelayedFallback } from "../ui/DelayedFallback";
-import { ChatSidebar } from "./ChatSidebar";
 import { TopBar } from "./TopBar";
 import { GlobalOmnibar } from "./GlobalOmnibarHost";
+import { PanelFloatHosts } from "./PanelFloatHosts";
+import { usePanelFloatAvailable } from "./PanelFloatHost";
+import { PanelHomes, PanelSlot } from "./PanelHome";
 import { SpotifyMobileWidget } from "../spotify/SpotifyMiniPlayer";
 import { YouTubeMobileWidget } from "../chat/YouTubePlayer";
 import { LocalMusicMobileWidget } from "../chat/LocalMusicPlayer";
@@ -15,6 +17,8 @@ import {
   getTrackerPanelWidthForProfile,
   isMobileShellViewport,
   MOBILE_SHELL_MEDIA_QUERY,
+  isFloatPanel,
+  selectPanelFloat,
   selectSharedSidebarWidth,
   selectSidebarShown,
   SHARED_SIDEBAR_WIDTH_MAX,
@@ -26,7 +30,8 @@ import { useDiscardNewChatSetup } from "../../hooks/use-discard-new-chat-setup";
 import { useChatStore } from "../../stores/chat.store";
 import { useDialogStore } from "../../stores/dialog.store";
 import { useBackgroundAutonomousPolling } from "../../hooks/use-background-autonomous";
-import { useClearAutonomousUnread, useUpdateChatMetadata } from "../../hooks/use-chats";
+import { useChatUnreadHydration } from "../../hooks/use-chat-unread-hydration";
+import { useChat, useClearAutonomousUnread, useUpdateChatMetadata } from "../../hooks/use-chats";
 import { lorebookKeys } from "../../hooks/use-lorebooks";
 import { useIdleDetection } from "../../hooks/use-idle-detection";
 import { dispatchChatVisualViewportChange } from "../../hooks/use-visual-viewport-chat-bottom";
@@ -41,6 +46,8 @@ import { showConfirmDialog } from "../../lib/app-dialogs";
 import { isIosWebKitBrowser } from "../../lib/generation-stream-policy";
 import { isTypingTarget } from "../../lib/keyboard-shortcuts";
 import { cn } from "../../lib/utils";
+import { floatDockInsets, floatDockOrder, type FloatDocks } from "../../lib/snap-dock-layout";
+import { MARI_DOCK_ID } from "../../lib/mari-float-layout";
 import { parseChatMetadata } from "../../lib/chat-display";
 import { openGlobalSearch } from "../../lib/chat-insights";
 import { requestChatSummaryOpen } from "../../lib/chat-floating-ui-events";
@@ -119,6 +126,52 @@ function clampWidth(width: number, min: number, max: number) {
   return Math.max(min, Math.min(max, width));
 }
 
+/**
+ * The rooms the app keeps for docked windows (#10080). A dock that just closed keeps its room for one slide, at width 0
+ * and in its old place in the row, so the room slides shut with its window instead of vanishing (a new room slides
+ * open by itself: @starting-style in globals.css). Its order is worked out together with the live docks, so a room
+ * sliding shut never ties with one that stays.
+ */
+function useDockSpaces(floatDocks: FloatDocks): { id: string; width: number; order: number | undefined }[] {
+  const [seen, setSeen] = useState(floatDocks);
+  const [closing, setClosing] = useState<FloatDocks>({});
+  // Adjusted while rendering, not in an effect: the closing room must never miss a commit, or it would mount again
+  // at width 0 and have nothing to slide from.
+  if (seen !== floatDocks) {
+    const next: Record<string, FloatDocks[string]> = { ...closing };
+    // Not Prof. Mari's: her window leaves at once, so her room does too (no empty strip beside nothing).
+    for (const [id, dock] of Object.entries(seen)) if (!(id in floatDocks) && id !== MARI_DOCK_ID) next[id] = dock;
+    for (const id of Object.keys(floatDocks)) delete next[id];
+    setSeen(floatDocks);
+    setClosing(next);
+  }
+  useEffect(() => {
+    const ids = Object.keys(closing);
+    if (ids.length === 0) return;
+    const timer = window.setTimeout(
+      () =>
+        setClosing((current) => {
+          const next = { ...current };
+          for (const id of ids) delete next[id];
+          return next;
+        }),
+      SHELL_PANEL_SLIDE_MS + 50,
+    );
+    return () => window.clearTimeout(timer);
+  }, [closing]);
+  return useMemo(() => {
+    const all: FloatDocks = { ...closing, ...floatDocks };
+    // In a fixed order (CSS `order` places them): a room React moved in the DOM would slide open from 0 again.
+    return Object.keys(all)
+      .sort()
+      .map((id) => ({
+        id,
+        width: id in floatDocks ? floatDocks[id]!.width : 0,
+        order: floatDockOrder(all, id),
+      }));
+  }, [closing, floatDocks]);
+}
+
 const PANEL_RESIZE_STEP = 16;
 const PANEL_RESIZE_LARGE_STEP = 48;
 const TRACKER_PANEL_EDGE_OFFSET = 8;
@@ -139,8 +192,9 @@ const TOP_BAR_SELECTOR = '[data-component="TopBar"]';
 // Below the TopBar, whose height a sideways phone shortens (--mari-topbar-height in globals.css).
 const MOBILE_SHELL_PANEL_TOP_CLASS = "top-[calc(env(safe-area-inset-top)_+_var(--mari-topbar-height,3rem))]";
 // Phone sheets fill the width the shell has: a phone turned sideways keeps its camera insets clear.
-// Overlay sheets keep out of the camera side and of Prof. Mari's side dock (#9818: she docks from 1024px, where a wide
-// sidebar setting already switches the shell to this layout). AppShell sets --mari-dock-left/right while she is docked.
+// Overlay sheets keep out of the camera side and of docked floating windows (#9818, #10004: they dock from 1024px,
+// where a wide sidebar setting already switches the shell to this layout). AppShell sets --mari-dock-left/right
+// while a window is docked.
 const MOBILE_SHELL_INSET_LEFT = "calc(var(--mari-shell-inset-left) + var(--mari-dock-left, 0px))";
 const MOBILE_SHELL_INSET_RIGHT = "calc(var(--mari-shell-inset-right) + var(--mari-dock-right, 0px))";
 const MOBILE_SHELL_PANEL_X_CLASS =
@@ -289,6 +343,14 @@ export function AppShell({
 
   // Background autonomous polling for inactive conversation chats
   useBackgroundAutonomousPolling();
+  useChatUnreadHydration();
+  // Chats set to float shows in its window, not in the sidebar (#10065), like the panels in RightPanel.
+  const panelFloatAvailable = usePanelFloatAvailable();
+  const chatsFloating = useUIStore((s) => panelFloatAvailable && selectPanelFloat(s, "chats").presentation === "float");
+  const rightPanelFloating = useUIStore(
+    (s) =>
+      panelFloatAvailable && isFloatPanel(s.rightPanel) && selectPanelFloat(s, s.rightPanel).presentation === "float",
+  );
 
   // Auto idle detection (10 min inactivity → idle, activity → active)
   useIdleDetection();
@@ -508,7 +570,8 @@ export function AppShell({
   const setSidebarWidth = useUIStore((s) => s.setSidebarWidth);
   const rightPanelOpen = useUIStore((s) => s.rightPanelOpen);
   const sidebarSide = useUIStore((s) => s.sidebarSide);
-  const mariFloatDock = useUIStore((s) => s.mariFloatDock);
+  const floatDocks = useUIStore((s) => s.floatDocks);
+  const dockSpaces = useDockSpaces(floatDocks);
   const sharedSidebarWidth = useUIStore(selectSharedSidebarWidth);
   const setRightPanelWidth = useUIStore((s) => s.setRightPanelWidth);
   const closeRightPanel = useUIStore((s) => s.closeRightPanel);
@@ -655,21 +718,20 @@ export function AppShell({
   }, [rightPanelEverOpened]);
 
   const desktopReservedSidebarWidth = desktopSidebarOpen ? liveSidebarWidth : 0;
-  // #9818: Prof. Mari docked at a side is a third sidebar, outermost: the app makes room for her.
-  // Reserved in the overlay shell too: she can dock from 1024px, where a wide sidebar setting already switches the
-  // shell to its phone layout.
-  const mariDockLeft = mariFloatDock?.side === "left" ? mariFloatDock.width : 0;
-  const mariDockRight = mariFloatDock?.side === "right" ? mariFloatDock.width : 0;
-  /** Prof. Mari docked outside the sidebar on its side: the sidebar and its resize handle start after her. */
-  const mariDockSameSide = sidebarOnLeft ? mariDockLeft : mariDockRight;
-  const desktopCenterWidth = Math.max(0, viewportWidth - desktopReservedSidebarWidth - mariDockLeft - mariDockRight);
+  // #9818, #10004: a floating window docked at a side (Prof. Mari) is another sidebar, outside the real one: the app
+  // makes room for it. Reserved in the overlay shell too: windows dock from 1024px, where a wide sidebar setting
+  // already switches the shell to its phone layout.
+  const { left: floatDockLeft, right: floatDockRight } = floatDockInsets(floatDocks);
+  /** Docks outside the sidebar on its side: the sidebar and its resize handle start after them. */
+  const floatDockSameSide = sidebarOnLeft ? floatDockLeft : floatDockRight;
+  const desktopCenterWidth = Math.max(0, viewportWidth - desktopReservedSidebarWidth - floatDockLeft - floatDockRight);
   const centerSqueezedByPanels =
     !isMobile &&
-    (desktopSidebarOpen || mariDockLeft + mariDockRight > 0) &&
+    (desktopSidebarOpen || floatDockLeft + floatDockRight > 0) &&
     viewportWidth > 0 &&
     desktopCenterWidth < CENTER_COMPACT_WIDTH;
-  const chatUiInsetLeft = (sidebarOnLeft ? Math.round(desktopReservedSidebarWidth) : 0) + mariDockLeft;
-  const chatUiInsetRight = (sidebarOnLeft ? 0 : Math.round(desktopReservedSidebarWidth)) + mariDockRight;
+  const chatUiInsetLeft = (sidebarOnLeft ? Math.round(desktopReservedSidebarWidth) : 0) + floatDockLeft;
+  const chatUiInsetRight = (sidebarOnLeft ? 0 : Math.round(desktopReservedSidebarWidth)) + floatDockRight;
 
   const chatUiInsetPublishedRef = useRef(false);
   useLayoutEffect(() => {
@@ -679,9 +741,8 @@ export function AppShell({
       root.style.setProperty("--mari-chat-ui-inset-left", `${chatUiInsetLeft}px`);
       root.style.setProperty("--mari-chat-ui-inset-right", `${chatUiInsetRight}px`);
     };
-    // Matches the globals.css rules that turn the slide off (reduced motion, desktop Firefox): nothing to wait for.
-    const noSlide =
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches || CSS.supports("-moz-appearance", "none");
+    // Matches the globals.css rule that turns the slide off (reduced motion): nothing to wait for.
+    const noSlide = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!chatUiInsetPublishedRef.current || noSlide) return publish();
     // A root style write restyles the whole app. Publish once a sidebar has slid or a resize drag has
     // paused, not in the frame that starts the slide or on every drag move. Only floating chat UI reads it.
@@ -812,6 +873,12 @@ export function AppShell({
     },
     [activeChatId, discardNewChatSetup, localizeUi],
   );
+  // The store follows the open chat here, not in ChatArea: on desktop an editor or agent page replaces ChatArea, and a
+  // page opened before its lazy chunk mounted, or restored by a reload, would otherwise never get the chat (#9968).
+  const { data: activeChatDetail } = useChat(activeChatId);
+  useEffect(() => {
+    if (activeChatDetail) useChatStore.getState().setActiveChat(activeChatDetail);
+  }, [activeChatDetail]);
   const activeChat = useChatStore((s) => s.activeChat);
   const clearUnread = useChatStore((s) => s.clearUnread);
   const { mutate: clearAutonomousUnread, isPending: isClearingAutonomousUnread } = useClearAutonomousUnread();
@@ -912,7 +979,7 @@ export function AppShell({
 
       const onMove = (moveEvent: MouseEvent) => {
         const nextWidth = clampWidth(
-          (sidebarOnLeft ? moveEvent.clientX : window.innerWidth - moveEvent.clientX) - mariDockSameSide,
+          (sidebarOnLeft ? moveEvent.clientX : window.innerWidth - moveEvent.clientX) - floatDockSameSide,
           SHARED_SIDEBAR_WIDTH_MIN,
           SHARED_SIDEBAR_WIDTH_MAX,
         );
@@ -939,7 +1006,7 @@ export function AppShell({
       window.addEventListener("mouseup", finishResize);
       window.addEventListener("blur", finishResize);
     },
-    [mariDockSameSide, setRightPanelWidth, setSidebarWidth, sharedSidebarWidth, shellOverlayMode, sidebarOnLeft],
+    [floatDockSameSide, setRightPanelWidth, setSidebarWidth, sharedSidebarWidth, shellOverlayMode, sidebarOnLeft],
   );
 
   const adjustSidebarWidth = useCallback(
@@ -1455,8 +1522,11 @@ export function AppShell({
         showAmbientDecor && "retro-scanlines noise-bg geometric-grid",
       )}
       style={
-        mariDockLeft || mariDockRight
-          ? ({ "--mari-dock-left": `${mariDockLeft}px`, "--mari-dock-right": `${mariDockRight}px` } as CSSProperties)
+        floatDockLeft || floatDockRight
+          ? ({
+              "--mari-dock-left": `${floatDockLeft}px`,
+              "--mari-dock-right": `${floatDockRight}px`,
+            } as CSSProperties)
           : undefined
       }
     >
@@ -1668,7 +1738,7 @@ export function AppShell({
               }
             >
               {mobileNavigationPanel === "chats" ? (
-                <ChatSidebar />
+                <PanelSlot id="chats" layout="narrow" />
               ) : (
                 <Suspense fallback={<SidePanelFallback />}>
                   <RightPanel />
@@ -1691,6 +1761,13 @@ export function AppShell({
           )}
           aria-hidden={!desktopSidebarOpen}
           inert={!desktopSidebarOpen}
+          // Closed because its panel left for a window (a tear-off or Float): it waits for the window to grow out of
+          // it before it closes (CSS), so the two don't reflow the app in the same frames.
+          data-left-for-window={
+            !desktopSidebarOpen && (desktopSidebarPanel === "chats" ? chatsFloating : rightPanelFloating)
+              ? "true"
+              : undefined
+          }
           className={cn(
             "mari-shell-panel-slot relative flex-shrink-0 overflow-hidden",
             sidebarDragWidth != null && "!transition-none",
@@ -1720,7 +1797,7 @@ export function AppShell({
             )}
             style={{ width: liveSidebarWidth }}
           >
-            {/* Chats stays mounted, as it always was on desktop: its unread counts and bubbles load from it. */}
+            {/* Chats' one instance (PanelHome, #10065) sits here and keeps running behind a panel, as it always did. */}
             <div
               data-component="ChatSidebarPanel"
               aria-hidden={desktopSidebarPanel !== "chats"}
@@ -1730,7 +1807,7 @@ export function AppShell({
                 desktopSidebarPanel !== "chats" && "pointer-events-none invisible",
               )}
             >
-              <ChatSidebar />
+              {!chatsFloating && <PanelSlot id="chats" layout="narrow" />}
             </div>
             {(rightPanelOpen || rightPanelEverOpened) && (
               <div
@@ -1767,8 +1844,8 @@ export function AppShell({
           className="absolute inset-y-0 z-40 hidden w-1 cursor-col-resize bg-transparent transition-colors hover:bg-[var(--primary)]/30 focus-visible:bg-[var(--primary)]/40 focus-visible:outline-none md:block"
           style={
             sidebarOnLeft
-              ? { left: mariDockSameSide + (desktopSidebarOpen ? liveSidebarWidth : 0) }
-              : { right: mariDockSameSide + (desktopSidebarOpen ? Math.max(0, liveSidebarWidth - 4) : 0) }
+              ? { left: floatDockSameSide + (desktopSidebarOpen ? liveSidebarWidth : 0) }
+              : { right: floatDockSameSide + (desktopSidebarOpen ? Math.max(0, liveSidebarWidth - 4) : 0) }
           }
         />
       )}
@@ -1805,14 +1882,23 @@ export function AppShell({
           <OnboardingTutorial />
         </Suspense>
       )}
-      {/* Room for Prof. Mari docked at a side (#9818); the omnibar draws her window over it. Outermost on its side,
-          so where she sits never depends on the sidebar. use-mari-float resizes it by hand during a drag. */}
-      <div
-        aria-hidden="true"
-        data-component="MariDockSpace"
-        className="mari-dock-space shrink-0"
-        style={{ width: mariDockLeft || mariDockRight, order: mariDockLeft ? -2 : 1 }}
-      />
+      {/* Room for each floating window docked at a side (#9818, #10004); the window is drawn over it (Prof. Mari by
+          the omnibar). Outside the sidebar, outermost first (FLOAT_DOCK_ORDER), so where a dock sits never depends
+          on the sidebar. The window's own drag resizes its room by hand (floatDockSpace). Its width is a variable,
+          so a new room can start at 0 and slide open (#10080). */}
+      {dockSpaces.map(({ id, width, order }) => (
+        <div
+          key={id}
+          aria-hidden="true"
+          data-component="FloatDockSpace"
+          data-dock-id={id}
+          data-dock-instant={id === MARI_DOCK_ID ? "true" : undefined}
+          className="mari-dock-space shrink-0"
+          style={{ "--mari-dock-space-width": `${width}px`, order } as CSSProperties}
+        />
+      ))}
+      <PanelFloatHosts />
+      <PanelHomes />
       <GlobalOmnibar />
       <div data-component="MobileMusicWidgetLayer" className="contents">
         {isMobile && musicDjInstalled ? (

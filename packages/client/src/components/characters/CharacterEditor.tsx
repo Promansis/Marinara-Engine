@@ -92,7 +92,7 @@ import { useConnections } from "../../hooks/use-connections";
 import { useInstalledCapabilityPackages } from "../../hooks/use-capability-packages";
 import { RulesetSheetsSection } from "../rulesets/RulesetSheetsSection";
 import { CharacterCombatIconSection } from "./GameModeIconSection";
-import { showConfirmDialog, showPromptDialog } from "../../lib/app-dialogs";
+import { showChoiceDialog, showConfirmDialog, showPromptDialog } from "../../lib/app-dialogs";
 import { estimateCharacterCardTokens, formatEstimatedTokens } from "../../lib/character-token-count";
 import { formatCardVersionTimestamp, getCardVersionTitle } from "../../lib/card-version-history";
 import { dataImageUrlToFile } from "../../lib/data-image-file";
@@ -100,7 +100,7 @@ import { galleryCreateSeeds, saveGalleryCreation } from "../../lib/gallery-creat
 import { rebaseForm } from "../../lib/form-rebase";
 import { formFieldValue, withFormFieldValue } from "../../lib/mari-editor-fields";
 import { MariFieldReview, MariFieldReviewProvider, useMariFieldReview } from "./MariFieldReview";
-import { mergeEmbeddedCharacterCardFields } from "../../lib/character-import";
+import { listEmbeddedCardChanges, readCharacterCardData } from "../../lib/character-import";
 import { parsePngCharacterCard } from "../../lib/png-parser";
 import { SpriteGenerationModal } from "../ui/SpriteGenerationModal";
 import { AvatarGenerationModal, type GalleryCreateResult } from "../ui/AvatarGenerationModal";
@@ -182,6 +182,7 @@ import {
   DESCRIPTION_SPLIT_VERSION,
   findGreetingImageUrls,
   getCardVariableChipNames,
+  readConvoBehaviorInstruction,
   getGreetingVariableChipNames,
   normalizeAvatarCrop,
   readBakedGreetingImages,
@@ -241,6 +242,7 @@ import {
   validateOnboarding,
   type CharacterCardVersion,
   normalizeCardFieldAlternatives,
+  normalizeWardrobeItems,
   type CardFieldKey,
   type CardFieldDraft,
   independentCardFields,
@@ -297,7 +299,7 @@ const TABS = [
   },
   {
     id: "onboarding",
-    label: "Starting questions",
+    label: "Player Setup",
     icon: CircleHelp,
     group: "How they talk",
     keywordsKey: "editor.keywords.cardQuestions",
@@ -489,7 +491,7 @@ function formatCharacterExtensionValue(key: string, value: unknown, formatQuotes
 }
 
 export function CharacterEditor() {
-  const { t: localizeUi } = useUiTranslation();
+  const { t: localizeUi, i18n } = useUiTranslation();
   const characterId = useUIStore((s) => s.characterDetailId);
   const closeDetail = useUIStore((s) => s.closeCharacterDetail);
   const { data: rawCharacter, isLoading, refetch: refetchCharacter } = useCharacter(characterId);
@@ -1057,16 +1059,74 @@ export function CharacterEditor() {
     revert: revertForm,
   });
 
+  const cardUpdate = useCharacterCardUpdate({
+    characterId,
+    name: formData?.name ?? "",
+    botBrowserSource: formData?.extensions.botBrowserSource,
+    dirty,
+  });
+
+  /**
+   * A PNG avatar can carry a character card. Using it only as a picture is the default; updating the card from it
+   * is an explicit choice that opens the same update as ⋯ → Update from card file… (#10056). Resolves "image",
+   * "card", or null when the question is dismissed (nothing is uploaded then).
+   */
+  const askAboutEmbeddedCard = async (file: File): Promise<"image" | "card" | null> => {
+    if (!formData || !(file.type === "image/png" || file.name.toLowerCase().endsWith(".png"))) return "image";
+    let card: Awaited<ReturnType<typeof parsePngCharacterCard>>;
+    try {
+      card = await parsePngCharacterCard(file);
+    } catch {
+      return "image"; // Ordinary PNG avatars carry no card.
+    }
+    const changes = listEmbeddedCardChanges(formData, card.json);
+    if (changes.length === 0) return "image";
+    const cardData = readCharacterCardData(card.json);
+    // Same precedence as the merge: `name` when the card has it, else a legacy card's `char_name`.
+    const embeddedName = Object.hasOwn(cardData, "name") ? cardData.name : cardData.char_name;
+    const message = localizeUi("editor.avatar.cardChoice.message", {
+      name:
+        typeof embeddedName === "string" && embeddedName.trim()
+          ? embeddedName
+          : localizeUi("editor.avatar.cardChoice.unnamed"),
+      fields: new Intl.ListFormat(i18n.resolvedLanguage ?? i18n.language, { type: "conjunction" }).format(
+        changes.map((field) => localizeUi(`editor.avatar.cardChoice.field.${field}`)),
+      ),
+    });
+    // The card update refuses to run over unsaved edits, so with edits pending it isn't offered at all.
+    const hasEdits = dirtyRef.current;
+    const choice = await showChoiceDialog({
+      title: localizeUi("editor.avatar.cardChoice.title"),
+      message: hasEdits ? `${message} ${localizeUi("editor.avatar.cardChoice.saveFirst")}` : message,
+      choices: [
+        // Tinted chrome like the delete confirm's button, not the bright filled primary.
+        { key: "image", label: localizeUi("editor.avatar.cardChoice.imageOnly"), tone: "accent" as const },
+        ...(hasEdits ? [] : [{ key: "card", label: localizeUi("editor.avatar.cardChoice.updateCard") }]),
+      ],
+    });
+    return choice === "image" || choice === "card" ? choice : null;
+  };
+
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file || !characterId) return;
     if (saving) {
-      e.target.value = "";
       toast.error(localizeUi("ui.characters.charactereditor.waitForTheCurrentSaveToFinishBeforeUploading"));
       return;
     }
+    if (avatarUploading) {
+      toast.error(localizeUi("ui.characters.charactereditor.waitForTheCurrentAvatarUploadToFinish"));
+      return;
+    }
+    const choice = await askAboutEmbeddedCard(file);
+    // Another character may be open by now; this file was meant for the one it was picked in.
+    if (choice === null || useUIStore.getState().characterDetailId !== characterId) return;
+    if (choice === "card") {
+      cardUpdate.updateFromFile(file, dirtyRef.current);
+      return;
+    }
     if (!beginAvatarUpload()) {
-      e.target.value = "";
       toast.error(localizeUi("ui.characters.charactereditor.waitForTheCurrentAvatarUploadToFinish"));
       return;
     }
@@ -1079,7 +1139,6 @@ export function CharacterEditor() {
     const shouldClearAvatarCrop = fallbackAvatarCrop !== undefined;
     const fallbackDirty = dirtyRef.current;
     const editRevisionAtUploadStart = editRevisionRef.current;
-    const formDataAtUploadStart = formData;
 
     const reader = new FileReader();
     reader.onload = async () => {
@@ -1096,30 +1155,8 @@ export function CharacterEditor() {
         setDirtyState(true);
       }
       try {
-        let replacementData: CharacterData | undefined;
-        if ((file.type === "image/png" || file.name.toLowerCase().endsWith(".png")) && formDataAtUploadStart) {
-          try {
-            const card = await parsePngCharacterCard(file);
-            const baseData = shouldClearAvatarCrop
-              ? {
-                  ...formDataAtUploadStart,
-                  extensions: { ...formDataAtUploadStart.extensions, avatarCrop: null },
-                }
-              : formDataAtUploadStart;
-            replacementData = mergeEmbeddedCharacterCardFields(baseData, card.json) ?? undefined;
-          } catch {
-            // Ordinary PNG avatars carry no card metadata and keep the current character fields.
-          }
-        }
-        await uploadAvatar.mutateAsync({ id: uploadCharacterId, avatar: dataUrl, data: replacementData });
-        if (
-          replacementData &&
-          isCurrentAvatarUpload(uploadToken, uploadCharacterId) &&
-          editRevisionRef.current === editRevisionAtUploadStart
-        ) {
-          setFormData(replacementData);
-          setDirtyState(false);
-        }
+        // Image only: an embedded card is applied through the card update instead (askAboutEmbeddedCard).
+        await uploadAvatar.mutateAsync({ id: uploadCharacterId, avatar: dataUrl });
       } catch {
         if (!isCurrentAvatarUpload(uploadToken, uploadCharacterId)) return;
         setAvatarPreview(fallbackAvatarPreview);
@@ -1138,7 +1175,6 @@ export function CharacterEditor() {
       toast.error(localizeUi("ui.characters.charactereditor.failedToReadAvatarImage"));
       finishAvatarUpload(uploadToken, uploadCharacterId);
     };
-    e.target.value = "";
     try {
       reader.readAsDataURL(file);
     } catch {
@@ -1380,13 +1416,6 @@ export function CharacterEditor() {
     updateField("tags", []);
   };
 
-  const cardUpdate = useCharacterCardUpdate({
-    characterId,
-    name: formData?.name ?? "",
-    botBrowserSource: formData?.extensions.botBrowserSource,
-    dirty,
-  });
-
   if (isLoading || !formData) {
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -1623,6 +1652,7 @@ export function CharacterEditor() {
             formData.extensions,
             (formData.extensions.appearance as string | undefined) || formData.description || formData.personality,
           )}
+          negativeTags={imageNegativeTagsGeneratorSeed(formData.extensions)}
           defaultAvatarUrl={avatarPreview}
           onClose={() => setAvatarGeneratorOpen(false)}
           onUseAvatar={handleGeneratedAvatar}
@@ -1952,6 +1982,7 @@ function CharacterCardTab({
     () => normalizeCardFieldAlternatives(formData.extensions.cardFieldAlternatives),
     [formData.extensions.cardFieldAlternatives],
   );
+  const wardrobe = useMemo(() => normalizeWardrobeItems(formData.extensions.wardrobe), [formData.extensions.wardrobe]);
   // Read from this tab's own draft: the onboarding block is edited on a sibling
   // tab, and `safeParse` (not `parse`) is what keeps a malformed or null block
   // from throwing during render — the Onboarding tab reads it the same way, so
@@ -2113,9 +2144,13 @@ function CharacterCardTab({
         onToggle: (enabled) => updateExtension("imageAppearanceEnabled", enabled),
         value: String(formData.extensions.imageAppearance ?? ""),
         onChange: (value) => updateExtension("imageAppearance", value),
+        negative: String(formData.extensions.imageNegativeTags ?? ""),
+        onNegativeChange: (value) => updateExtension("imageNegativeTags", value),
       }}
       alternatives={alternatives}
       onAlternativesChange={(next) => updateExtension("cardFieldAlternatives", next)}
+      wardrobe={wardrobe}
+      onWardrobeChange={(items) => updateExtension("wardrobe", { items })}
       renderFooter={chipsFor}
       onTextareaRef={(key, element) => {
         fieldRefs.current[key] = element;
@@ -2235,6 +2270,8 @@ function OnboardingTab({
       backstory: (formData.extensions.backstory as string) ?? "",
       appearance: (formData.extensions.appearance as string) ?? "",
       scenario: formData.scenario,
+      aboutMe: (formData.extensions.aboutMe as string) ?? "",
+      convoBehavior: readConvoBehaviorInstruction(formData.extensions.convoBehavior),
     }),
     [
       formData.description,
@@ -2242,6 +2279,8 @@ function OnboardingTab({
       formData.scenario,
       formData.extensions.backstory,
       formData.extensions.appearance,
+      formData.extensions.aboutMe,
+      formData.extensions.convoBehavior,
     ],
   );
   const issues = useMemo(() => validateOnboarding(onboarding, cardFields), [onboarding, cardFields]);
@@ -2665,6 +2704,13 @@ function ConvoTab({
 }) {
   const ext = formData.extensions;
   const { t: localizeUi } = useUiTranslation();
+  // The Conversation prompt resolves About me and Behavior like the Card tab's
+  // fields, so the card's character questions are offered here too (#10001).
+  const chipNames = useMemo(() => {
+    if (kind !== "character") return [];
+    const parsed = characterOnboardingSchema.safeParse(ext.onboarding ?? {});
+    return getCardVariableChipNames(parsed.success ? parsed.data : null);
+  }, [ext.onboarding, kind]);
   const generateCharacterConvoProfile = useGenerateCharacterConvoProfile();
   const currentCharacterIdRef = useRef(characterId);
   currentCharacterIdRef.current = characterId;
@@ -2709,6 +2755,22 @@ function ConvoTab({
         onAboutMeChange={(v) => updateExtension("aboutMe", v)}
         behavior={ext.convoBehavior as ConvoBehaviorConfig | undefined}
         onBehaviorChange={(b) => updateExtension("convoBehavior", b)}
+        renderVariableChips={
+          chipNames.length > 0
+            ? (insert) => (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[0.625rem] font-medium text-[var(--muted-foreground)]">
+                    {localizeUi("ui.panels.promptoverrideseditorbody.availableVariables")}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {chipNames.map((name) => (
+                      <VariableChip key={name} name={name} onInsert={insert} />
+                    ))}
+                  </div>
+                </div>
+              )
+            : undefined
+        }
         generateConvoProfile={
           characterId
             ? (target) =>
@@ -2853,6 +2915,7 @@ function MetadataTab({
       <CardPictureBand
         key={characterId}
         help={t("editor.avatar.character.help")}
+        hint={t("editor.avatar.character.cardHint")}
         name={formData.name}
         avatarUrl={avatarPreview}
         crop={savedCrop}
@@ -3196,6 +3259,11 @@ const VERSION_COMPARE_FIELDS: Array<{ key: string; label: string; labelKey?: str
   { key: "extensions.publicFace", label: "Public Face", labelKey: "chat.settings.inlineEditor.fields.publicFace" },
   { key: "extensions.imageAppearance", label: "Image Appearance Override" },
   { key: "extensions.imageAppearanceEnabled", label: "Use Image Appearance Override" },
+  {
+    key: "extensions.imageNegativeTags",
+    label: "Negative Image Tags",
+    labelKey: "ui.cards.appearanceImageTags.negativeTags",
+  },
   { key: "creator_notes", label: "Creator Notes" },
   { key: "system_prompt", label: "System Prompt" },
   { key: "post_history_instructions", label: "Post-History Instructions" },
@@ -3213,6 +3281,12 @@ function imageAppearanceGeneratorSeed(extensions: Record<string, unknown>, fallb
   const override = typeof extensions.imageAppearance === "string" ? extensions.imageAppearance.trim() : "";
   if (enabled && override) return override;
   return fallback ?? "";
+}
+
+/** The draft's negative tags for the avatar generator: only while the image tags checkmark is on. */
+function imageNegativeTagsGeneratorSeed(extensions: Record<string, unknown>): string {
+  if (extensions.imageAppearanceEnabled !== true) return "";
+  return typeof extensions.imageNegativeTags === "string" ? extensions.imageNegativeTags.trim() : "";
 }
 
 function getVersionFieldValue(data: CharacterData, key: string): string {
