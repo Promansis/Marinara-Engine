@@ -1,5 +1,6 @@
 // #9260: the Presets panel's Profiles tab lists settings profiles and opens them in the center editor, which saves on
-// Back; Create picks the mode with pills. The Prompts tab's select mode gains Select all.
+// Back; Create picks the mode with pills. The Prompts tab's select mode gains Select all. The profile editor is an editor
+// shell page: sections, save state, and Where it applies in place of the old second dialog.
 import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { seedUIState } from "./ui-state-fixture.js";
@@ -84,8 +85,11 @@ test("the Profiles tab edits and creates settings profiles in the center editor"
       .getByRole("button", { name: "Conversation" })
       .click();
     await title.fill(created);
-    await page.getByRole("button", { name: "Save and choose chats…" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
+    // The page has no second step: Save keeps the editor open and "Where it applies" is a section of it.
+    await page.locator(".mari-editor-header").getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.locator(".mari-editor-status")).toHaveAttribute("data-state", "saved");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.locator('.mari-editor-header button[aria-label^="Back to"]').click();
     await expect(title).toBeHidden();
     await expect
       .poll(async () => (await listProfiles(request)).find((p) => p.name === created)?.mode)
@@ -94,5 +98,125 @@ test("the Profiles tab edits and creates settings profiles in the center editor"
     for (const p of await listProfiles(request)) {
       if (p.name.includes(suffix)) await request.delete(`/api/chat-presets/${p.id}`);
     }
+  }
+});
+
+test("the profile editor shows its sections, save state and where the profile applies", async ({
+  page,
+  request,
+}, testInfo) => {
+  const suffix = `${testInfo.project.name}-${Date.now().toString(36)}`;
+  const name = `Sections profile ${suffix}`;
+  const chatName = `Sections chat ${suffix}`;
+  const response = await request.post("/api/chat-presets", { data: { name, mode: "roleplay", settings: {} } });
+  expect(response.ok()).toBeTruthy();
+  const profile = (await response.json()) as Profile;
+  const chatResponse = await request.post("/api/chats", {
+    data: { name: chatName, mode: "roleplay", characterIds: [] },
+  });
+  expect(chatResponse.ok()).toBeTruthy();
+  const chat = (await chatResponse.json()) as { id: string };
+
+  await seedUIState(page, {
+    hasCompletedOnboarding: true,
+    sidebarOpen: false,
+    rightPanelOpen: false,
+    chatHelpSeenModes: ["roleplay", "conversation", "game"],
+  });
+  await page.addInitScript((seen) => localStorage.setItem("marinara:whats-new:seen-version", seen), version);
+  try {
+    await page.goto("/");
+    const skip = page.getByRole("button", { name: "Skip", exact: true });
+    if (await skip.isVisible()) await skip.click();
+    await clickTopbarPanel(page, "presets");
+    await page.getByRole("button", { name: "Profiles", exact: true }).click();
+    await page
+      .getByRole("button", { name: new RegExp(name) })
+      .first()
+      .click({ position: { x: 24, y: 24 } });
+
+    const shell = page.locator(".mari-editor-shell");
+    const title = page.locator(".mari-editor-title-input");
+    const status = page.locator(".mari-editor-status");
+    const header = page.locator(".mari-editor-header");
+    const save = header.getByRole("button", { name: "Save", exact: true });
+    const revert = header.getByRole("button", { name: "Revert", exact: true });
+    await expect(title).toHaveValue(name);
+
+    // One section per group, and Where it applies lives on the page, not in a second dialog.
+    for (const id of ["chat", "story", "pictures", "behind", "where"]) {
+      await expect(shell.locator(`[data-editor-section="${id}"]`)).toHaveCount(1);
+    }
+    await expect(shell.getByText("Where it applies").first()).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // Clean: nothing to save, and Apply works on the saved profile once a chat is ticked.
+    await expect(status).toHaveAttribute("data-state", "clean");
+    await expect(save).toBeDisabled();
+    const apply = shell.getByRole("button", { name: /^Apply/ });
+    await expect(apply).toBeDisabled();
+    await shell.getByRole("checkbox", { name: new RegExp(chatName) }).check();
+    await expect(apply).toBeEnabled();
+
+    // Unsaved changes refuse Apply: it uses the saved profile, so the page says to save first.
+    await title.fill(`${name} edited`);
+    await expect(status).toHaveAttribute("data-state", "dirty");
+    await expect(save).toBeEnabled();
+    await expect(apply).toBeDisabled();
+    await expect(shell.getByText("Save your changes first.")).toBeVisible();
+
+    // Revert asks first, then restores the saved name and Apply returns.
+    await revert.click();
+    await page
+      .getByRole("dialog")
+      .filter({ hasText: "Discard your changes?" })
+      .getByRole("button", { name: "Discard changes", exact: true })
+      .click();
+    await expect(title).toHaveValue(name);
+    await expect(status).toHaveAttribute("data-state", "clean");
+    await expect(apply).toBeEnabled();
+
+    // "Use for new chats" is part of the draft: it makes the page dirty, Revert unticks it, and Save makes the profile active.
+    const useForNew = shell.getByRole("checkbox", { name: /New roleplay chats/ });
+    await expect(useForNew).not.toBeChecked();
+    await useForNew.check();
+    await expect(status).toHaveAttribute("data-state", "dirty");
+    await expect(apply).toBeDisabled();
+    await revert.click();
+    await page
+      .getByRole("dialog")
+      .filter({ hasText: "Discard your changes?" })
+      .getByRole("button", { name: "Discard changes", exact: true })
+      .click();
+    await expect(useForNew).not.toBeChecked();
+    await expect(status).toHaveAttribute("data-state", "clean");
+    await useForNew.check();
+    await save.click();
+    await expect(status).toHaveAttribute("data-state", "saved");
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get("/api/chat-presets")).json()).find((p: { id: string }) => p.id === profile.id)
+            ?.isActive,
+      )
+      .toBe(true);
+    await expect(useForNew).toBeChecked();
+    await expect(useForNew).toBeDisabled();
+    await expect(apply).toBeEnabled();
+
+    // Ctrl+S saves the draft and the page stays open.
+    await title.fill(`${name} kept`);
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveAttribute("data-state", "saved");
+    await expect(title).toHaveValue(`${name} kept`);
+    await expect
+      .poll(async () => (await listProfiles(request)).find((p) => p.id === profile.id)?.name)
+      .toBe(`${name} kept`);
+    await expect(apply).toBeEnabled();
+  } finally {
+    for (const p of await listProfiles(request)) {
+      if (p.name.includes(suffix)) await request.delete(`/api/chat-presets/${p.id}`);
+    }
+    await request.delete(`/api/chats/${chat.id}`);
   }
 });

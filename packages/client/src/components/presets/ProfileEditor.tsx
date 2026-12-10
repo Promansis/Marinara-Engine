@@ -47,7 +47,7 @@ export function ProfileEditor() {
       onClose={closeProfileDetail}
       mode={profile?.mode ?? newMode!}
       profile={profile ?? null}
-      // No currentChatId: edited from the library, the profile isn't for the open chat, so step 2
+      // No currentChatId: edited from the library, the profile isn't for the open chat, so "Where it applies"
       // starts with nothing ticked instead of nominating that chat for an overwrite.
     />
   );
