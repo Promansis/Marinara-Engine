@@ -11,7 +11,8 @@ import { useEditorFloatControls } from "../ui/editor-float-context";
 /**
  * The one header of every agent settings page: Back, store banner and logo, name, an optional
  * "author · version" line and actions. Downloaded agents show their store banner as the header,
- * with Back and actions on top and logo and name below; `compact` shrinks it to one row. In the editors' float host
+ * with Back and actions on top and logo and name below; `compact` drops the banner, so it reads as
+ * the plain editor header (logo and name on one row); scrolling back to the top restores it. In the editors' float host
  * (#10454) it floats like EditorHeader: Float on the full page, a pull tears it off, and the window's bar holds Close.
  */
 export function AgentDetailHeader({
@@ -38,6 +39,7 @@ export function AgentDetailHeader({
 }) {
   const hasBanner = Boolean(storeEntry?.store?.bannerSmallUrl ?? storeEntry?.store?.bannerUrl);
   const iconUrl = storeEntry?.store?.iconUrl;
+  // `tall` is the full banner; compact drops the banner and its styling, like the plain editor header.
   const tall = hasBanner && !compact;
   const float = useEditorFloatControls();
   return (
@@ -47,12 +49,11 @@ export function AgentDetailHeader({
       onPointerDown={float?.canFloat ? float.onHeaderPointerDown : undefined}
       className={cn(
         "mari-editor-header",
-        hasBanner &&
+        tall &&
           "relative isolate aspect-[16/7] w-full h-auto! max-h-[260px] content-between! border-b-0! bg-transparent! p-4! transition-[max-height] duration-300 motion-reduce:transition-none @min-[40rem]:aspect-[16/5]",
-        compact && hasBanner && "max-h-[4.5rem] flex-nowrap! py-3!",
       )}
     >
-      {hasBanner && storeEntry && (
+      {tall && storeEntry && (
         <>
           <div className="@container absolute inset-0 -z-10">
             {/* The tall header's max-h-[260px] at aspect 16/5 (16/7 in a window under 40rem) caps it at 832px (594px) wide; past that, centre the
@@ -60,10 +61,7 @@ export function AgentDetailHeader({
             <StoreBanner
               entry={storeEntry}
               sizes="100vw"
-              className={cn(
-                "mx-auto h-full w-full rounded-none! shadow-none! [--fade:clamp(0px,100cqw_-_100%,15%)] [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%_-_var(--fade)),transparent)] transition-[max-width] duration-300 motion-reduce:transition-none",
-                tall ? "max-w-[832px] @max-[40rem]:max-w-[594px]" : "max-w-full",
-              )}
+              className="mx-auto h-full w-full max-w-[832px] rounded-none! shadow-none! [--fade:clamp(0px,100cqw_-_100%,15%)] [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%_-_var(--fade)),transparent)] @max-[40rem]:max-w-[594px]"
             />
           </div>
           <div className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-2/3 bg-gradient-to-t from-[var(--marinara-editor-bg,var(--background))] to-transparent" />
@@ -79,7 +77,7 @@ export function AgentDetailHeader({
           "mari-editor-icon-tile",
           iconUrl && (compact && hasBanner ? "h-9! w-9! rounded-xl!" : "h-14! w-14! rounded-2xl!"),
           tall && "order-3",
-          hasBanner && "bg-[var(--marinara-editor-bg,var(--background))]!",
+          tall && "bg-[var(--marinara-editor-bg,var(--background))]!",
         )}
       >
         {iconUrl ? (
@@ -90,7 +88,7 @@ export function AgentDetailHeader({
           <Sparkles size="1.125rem" className="@max-3xl:h-[0.875rem]! @max-3xl:w-[0.875rem]!" />
         )}
       </div>
-      <div className={cn("min-w-0 flex-1", tall && "order-3", hasBanner && "[text-shadow:0_1px_6px_rgb(0_0_0/0.6)]")}>
+      <div className={cn("min-w-0 flex-1", tall && "order-3", tall && "[text-shadow:0_1px_6px_rgb(0_0_0/0.6)]")}>
         {title}
         {meta && <p className="mari-editor-meta truncate">{meta}</p>}
       </div>
@@ -98,8 +96,8 @@ export function AgentDetailHeader({
         <div
           className={cn(
             "mari-editor-actions flex @max-3xl:w-full @max-3xl:justify-end @max-3xl:border-t border-[var(--marinara-editor-divider)] @max-3xl:pt-2",
-            tall ? "order-2" : !hasBanner && "@max-3xl:order-2",
-            hasBanner && "ml-auto @max-3xl:w-auto! @max-3xl:border-t-0! @max-3xl:pt-0!",
+            tall ? "order-2" : "@max-3xl:order-2",
+            tall && "ml-auto @max-3xl:w-auto! @max-3xl:border-t-0! @max-3xl:pt-0!",
           )}
         >
           {actions}
