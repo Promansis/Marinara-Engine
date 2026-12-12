@@ -252,8 +252,9 @@ assert.doesNotMatch(featureAgentDetailHostSource, /featureagentdetailhost\.featu
   );
 }
 
-// The agent header shows a downloaded agent's store banner at the top of the page and drops it, with its styling,
+// The agent header shows a downloaded agent's store banner at the top of the page and fades it out, with its styling,
 // when the page scrolls (compact), so the compact header reads as the plain editor header, on one row as before.
+// The banner stays mounted, so the header shrinks smoothly and scrolling back up does not reload the image.
 {
   const requireClient = createRequire(new URL("../../../packages/client/package.json", import.meta.url));
   const React = requireClient("react");
@@ -284,9 +285,13 @@ assert.doesNotMatch(featureAgentDetailHostSource, /featureagentdetailhost\.featu
 
   const full = render(false);
   assert.match(full, /<img[^>]*banner-small\.webp/u, "The full header shows the store banner");
+  assert.doesNotMatch(full, /opacity-0/u, "The full header's banner is visible");
   const compact = render(true);
-  assert.doesNotMatch(compact, /banner/u, "The compact header must not render the store banner");
-  assert.doesNotMatch(compact, /bg-gradient-to-t/u, "The compact header must not render the banner gradient");
+  assert.match(compact, /<img[^>]*banner-small\.webp/u, "The compact header keeps the banner mounted, so it does not reload");
+  assert.match(compact, /class="@container[^"]*opacity-0/u, "The compact header fades the store banner out");
+  assert.match(compact, /class="[^"]*bg-gradient-to-t[^"]*opacity-0/u, "The compact header fades the banner gradient out");
+  assert.doesNotMatch(compact, /bg-transparent!|text-shadow/u, "The compact header drops the banner styling");
+  assert.match(compact, /class="mari-editor-header[^"]*max-h-\[4\.5rem\]/u, "The compact header shrinks through its max-height transition");
   assert.match(compact, /Agent name/u, "The compact header keeps the agent's name");
   assert.match(compact, /class="mari-editor-header[^"]*flex-nowrap!/u, "The compact header stays on one row");
   assert.match(

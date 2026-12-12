@@ -11,8 +11,8 @@ import { useEditorFloatControls } from "../ui/editor-float-context";
 /**
  * The one header of every agent settings page: Back, store banner and logo, name, an optional
  * "author · version" line and actions. Downloaded agents show their store banner as the header,
- * with Back and actions on top and logo and name below; `compact` drops the banner, so it reads as
- * the plain editor header (logo and name on one row); scrolling back to the top restores it. In the editors' float host
+ * with Back and actions on top and logo and name below; `compact` shrinks it to one row and fades the banner out, so the
+ * scrolled-down row reads as the plain editor header. The banner stays mounted, so scrolling back up neither jumps nor reloads it. In the editors' float host
  * (#10454) it floats like EditorHeader: Float on the full page, a pull tears it off, and the window's bar holds Close.
  */
 export function AgentDetailHeader({
@@ -39,10 +39,7 @@ export function AgentDetailHeader({
 }) {
   const hasBanner = Boolean(storeEntry?.store?.bannerSmallUrl ?? storeEntry?.store?.bannerUrl);
   const iconUrl = storeEntry?.store?.iconUrl;
-  // `tall` is the full banner; compact drops the banner and its styling, like the plain editor header.
   const tall = hasBanner && !compact;
-  // A banner agent scrolled down keeps the one compact row it had with its banner: actions stay beside the name.
-  const slim = hasBanner && compact;
   const float = useEditorFloatControls();
   return (
     <div
@@ -51,23 +48,38 @@ export function AgentDetailHeader({
       onPointerDown={float?.canFloat ? float.onHeaderPointerDown : undefined}
       className={cn(
         "mari-editor-header",
-        tall &&
-          "relative isolate aspect-[16/7] w-full h-auto! max-h-[260px] content-between! border-b-0! bg-transparent! p-4! transition-[max-height] duration-300 motion-reduce:transition-none @min-[40rem]:aspect-[16/5]",
-        slim && "flex-nowrap! py-3!",
+        hasBanner &&
+          "relative isolate aspect-[16/7] w-full h-auto! max-h-[260px] content-between! border-b-0! p-4! transition-[max-height] duration-300 motion-reduce:transition-none @min-[40rem]:aspect-[16/5]",
+        tall && "bg-transparent!",
+        compact && hasBanner && "max-h-[4.5rem] flex-nowrap! bg-[var(--marinara-editor-bg,var(--background))]! py-3!",
       )}
     >
-      {tall && storeEntry && (
+      {hasBanner && storeEntry && (
         <>
-          <div className="@container absolute inset-0 -z-10">
+          <div
+            aria-hidden={compact || undefined}
+            className={cn(
+              "@container absolute inset-0 -z-10 transition-opacity duration-300 motion-reduce:transition-none",
+              compact && "opacity-0",
+            )}
+          >
             {/* The tall header's max-h-[260px] at aspect 16/5 (16/7 in a window under 40rem) caps it at 832px (594px) wide; past that, centre the
                 artwork at that width and fade its sides, the fade growing from 0 with the spare width (100cqw - 100%) up to 15%. */}
             <StoreBanner
               entry={storeEntry}
               sizes="100vw"
-              className="mx-auto h-full w-full max-w-[832px] rounded-none! shadow-none! [--fade:clamp(0px,100cqw_-_100%,15%)] [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%_-_var(--fade)),transparent)] @max-[40rem]:max-w-[594px]"
+              className={cn(
+                "mx-auto h-full w-full rounded-none! shadow-none! [--fade:clamp(0px,100cqw_-_100%,15%)] [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%_-_var(--fade)),transparent)] transition-[max-width] duration-300 motion-reduce:transition-none",
+                tall ? "max-w-[832px] @max-[40rem]:max-w-[594px]" : "max-w-full",
+              )}
             />
           </div>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-2/3 bg-gradient-to-t from-[var(--marinara-editor-bg,var(--background))] to-transparent" />
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-2/3 bg-gradient-to-t from-[var(--marinara-editor-bg,var(--background))] to-transparent transition-opacity duration-300 motion-reduce:transition-none",
+              compact && "opacity-0",
+            )}
+          />
         </>
       )}
       <SurfaceBackButton
@@ -78,9 +90,9 @@ export function AgentDetailHeader({
       <div
         className={cn(
           "mari-editor-icon-tile",
-          iconUrl && (slim ? "h-9! w-9! rounded-xl!" : "h-14! w-14! rounded-2xl!"),
+          iconUrl && (compact && hasBanner ? "h-9! w-9! rounded-xl!" : "h-14! w-14! rounded-2xl!"),
           tall && "order-3",
-          tall && "bg-[var(--marinara-editor-bg,var(--background))]!",
+          hasBanner && "bg-[var(--marinara-editor-bg,var(--background))]!",
         )}
       >
         {iconUrl ? (
