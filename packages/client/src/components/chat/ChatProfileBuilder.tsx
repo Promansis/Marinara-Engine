@@ -283,8 +283,11 @@ function ChatProfileBuilderBody({
   const applyPreset = useApplyChatPreset();
   const { data: profileList } = useChatPresets();
   const [activeSection, setActiveSection] = useState<SectionId>("chat");
+  // Fixed for this builder's life: a new page's key changes when its first save swaps in the real id, and a changed
+  // key would scroll the page back to the top.
+  const [sectionsKey] = useState(leaveKey ?? null);
   const { contentRef, scrollToSection } = useEditorSections(
-    leaveKey ?? null,
+    sectionsKey,
     variant === "page",
     "chat",
     activeSection,

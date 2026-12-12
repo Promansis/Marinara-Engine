@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { seedUIState } from "./ui-state-fixture.js";
+import { openEditorSection } from "./editor-sections.js";
 import { clickTopbarPanel } from "./topbar-navigation.js";
 
 const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string;
@@ -227,6 +228,12 @@ test("a new profile page locks its mode while saving, then becomes the saved pro
 }, testInfo) => {
   const suffix = `${testInfo.project.name}-${Date.now().toString(36)}`;
   const created = `Created profile ${suffix}`;
+  const chatName = `Created chat ${suffix}`;
+  const chatResponse = await request.post("/api/chats", {
+    data: { name: chatName, mode: "conversation", characterIds: [] },
+  });
+  expect(chatResponse.ok()).toBeTruthy();
+  const chat = (await chatResponse.json()) as { id: string };
 
   await seedUIState(page, {
     hasCompletedOnboarding: true,
@@ -263,6 +270,10 @@ test("a new profile page locks its mode while saving, then becomes the saved pro
 
     await title.fill(created);
     await modes.getByRole("button", { name: "Conversation" }).click();
+    // Tick a chat and move to its section: the save must keep both (the builder is not remounted, the page not rescrolled).
+    await openEditorSection(page, "Where it applies");
+    const tickedChat = page.locator(".mari-editor-shell").getByRole("checkbox", { name: new RegExp(chatName) });
+    await tickedChat.check();
     await header.getByRole("button", { name: "Save", exact: true }).click();
     // While the create request is pending the other mode can't be picked.
     await expect(modes.getByRole("button", { name: "Roleplay" })).toBeDisabled();
@@ -274,6 +285,17 @@ test("a new profile page locks its mode while saving, then becomes the saved pro
     // Once saved the page is that profile: the mode picker is gone and the name stays.
     await expect(modes).toHaveCount(0);
     await expect(title).toHaveValue(created);
+    await expect(tickedChat).toBeChecked();
+    // The save didn't rescroll the form to the top: the section the user was in is still in view.
+    await expect(page.locator('.mari-editor-shell [data-editor-section="where"]')).toBeInViewport();
+    await expect(page.locator('.mari-editor-shell [data-editor-section="chat"]')).not.toBeInViewport();
+
+    // Back from the saved page returns to where the page was opened from: the Presets panel on a phone.
+    await page.locator('.mari-editor-header button[aria-label^="Back to"]').click();
+    await expect(title).toBeHidden();
+    if (testInfo.project.name.startsWith("mobile")) {
+      await expect(page.getByRole("button", { name: "Profiles", exact: true })).toBeVisible();
+    }
 
     // New afterwards starts a blank profile instead of continuing the one just created.
     if (!(await create.isVisible())) await clickTopbarPanel(page, "presets");
@@ -284,5 +306,6 @@ test("a new profile page locks its mode while saving, then becomes the saved pro
     for (const p of await listProfiles(request)) {
       if (p.name.includes(suffix)) await request.delete(`/api/chat-presets/${p.id}`);
     }
+    await request.delete(`/api/chats/${chat.id}`);
   }
 });

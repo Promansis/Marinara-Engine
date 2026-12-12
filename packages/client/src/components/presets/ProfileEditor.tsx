@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatPreset } from "@marinara-engine/shared";
 import { ChatProfileBuilder } from "../chat/ChatProfileBuilder";
 import { useChatPresets } from "../../hooks/use-chat-presets";
-import { leaveWithoutSaving } from "../../lib/editor-leave";
 import { useUIStore } from "../../stores/ui.store";
 import { NEW_PROFILE_PREFIX, readNewProfileMode, type ProfileMode } from "./profile-detail-id";
 
@@ -29,13 +28,14 @@ export function ProfileEditor() {
   const adoptedHere = profileDetailId && adopted.current?.id === profileDetailId ? adopted.current : null;
 
   const handleSaved = (saved: ChatPreset) => {
-    const { profileDetailId: current, openProfileDetail } = useUIStore.getState();
+    const current = useUIStore.getState().profileDetailId;
     const startedAs = current ? readNewProfileMode(current) : null;
     if (!startedAs) return;
     // Keep the mode the page opened with (not the one picked since): the builder's remount key includes it.
     adopted.current = { id: saved.id, mode: startedAs };
-    // The page is already saved and stays the same editor, so the swap must not go through the leave gate.
-    leaveWithoutSaving(() => openProfileDetail(saved.id));
+    // Swap only the id: it skips the leave gate (the page is already saved) and, unlike openProfileDetail, keeps the
+    // mobile Back target (the Presets panel), which that action would overwrite from the now-closed panel.
+    useUIStore.setState({ profileDetailId: saved.id });
   };
 
   const newMode = profileDetailId ? readNewProfileMode(profileDetailId) : null;
