@@ -41,6 +41,8 @@ export function AgentDetailHeader({
   const iconUrl = storeEntry?.store?.iconUrl;
   // `tall` is the full banner; compact drops the banner and its styling, like the plain editor header.
   const tall = hasBanner && !compact;
+  // A banner agent scrolled down keeps the one compact row it had with its banner: actions stay beside the name.
+  const slim = hasBanner && compact;
   const float = useEditorFloatControls();
   return (
     <div
@@ -51,6 +53,7 @@ export function AgentDetailHeader({
         "mari-editor-header",
         tall &&
           "relative isolate aspect-[16/7] w-full h-auto! max-h-[260px] content-between! border-b-0! bg-transparent! p-4! transition-[max-height] duration-300 motion-reduce:transition-none @min-[40rem]:aspect-[16/5]",
+        slim && "flex-nowrap! py-3!",
       )}
     >
       {tall && storeEntry && (
@@ -75,7 +78,7 @@ export function AgentDetailHeader({
       <div
         className={cn(
           "mari-editor-icon-tile",
-          iconUrl && (compact && hasBanner ? "h-9! w-9! rounded-xl!" : "h-14! w-14! rounded-2xl!"),
+          iconUrl && (slim ? "h-9! w-9! rounded-xl!" : "h-14! w-14! rounded-2xl!"),
           tall && "order-3",
           tall && "bg-[var(--marinara-editor-bg,var(--background))]!",
         )}
@@ -96,8 +99,8 @@ export function AgentDetailHeader({
         <div
           className={cn(
             "mari-editor-actions flex @max-3xl:w-full @max-3xl:justify-end @max-3xl:border-t border-[var(--marinara-editor-divider)] @max-3xl:pt-2",
-            tall ? "order-2" : "@max-3xl:order-2",
-            tall && "ml-auto @max-3xl:w-auto! @max-3xl:border-t-0! @max-3xl:pt-0!",
+            tall ? "order-2" : !hasBanner && "@max-3xl:order-2",
+            hasBanner && "ml-auto @max-3xl:w-auto! @max-3xl:border-t-0! @max-3xl:pt-0!",
           )}
         >
           {actions}

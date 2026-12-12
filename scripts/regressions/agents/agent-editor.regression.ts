@@ -253,7 +253,7 @@ assert.doesNotMatch(featureAgentDetailHostSource, /featureagentdetailhost\.featu
 }
 
 // The agent header shows a downloaded agent's store banner at the top of the page and drops it, with its styling,
-// when the page scrolls (compact), so the compact header reads as the plain editor header.
+// when the page scrolls (compact), so the compact header reads as the plain editor header, on one row as before.
 {
   const requireClient = createRequire(new URL("../../../packages/client/package.json", import.meta.url));
   const React = requireClient("react");
@@ -272,7 +272,13 @@ assert.doesNotMatch(featureAgentDetailHostSource, /featureagentdetailhost\.featu
       React.createElement(
         I18nextProvider,
         { i18n },
-        React.createElement(AgentDetailHeader, { storeEntry, compact, onBack: () => {}, title: "Agent name" }),
+        React.createElement(AgentDetailHeader, {
+          storeEntry,
+          compact,
+          onBack: () => {},
+          title: "Agent name",
+          actions: React.createElement("button", null, "Save"),
+        }),
       ),
     );
 
@@ -282,4 +288,10 @@ assert.doesNotMatch(featureAgentDetailHostSource, /featureagentdetailhost\.featu
   assert.doesNotMatch(compact, /banner/u, "The compact header must not render the store banner");
   assert.doesNotMatch(compact, /bg-gradient-to-t/u, "The compact header must not render the banner gradient");
   assert.match(compact, /Agent name/u, "The compact header keeps the agent's name");
+  assert.match(compact, /class="mari-editor-header[^"]*flex-nowrap!/u, "The compact header stays on one row");
+  assert.match(
+    compact,
+    /class="mari-editor-actions[^"]*ml-auto[^"]*@max-3xl:w-auto!/u,
+    "The compact header keeps its actions beside the name, not on a row of their own",
+  );
 }
