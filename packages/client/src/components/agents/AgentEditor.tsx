@@ -2987,7 +2987,10 @@ export function AgentEditor() {
             actions={
               <>
                 <EditorSaveStatus status={saveState.status} />
-                <EditorRevertButton state={saveState} />
+                {/* On a phone the scrolled-down row has no room for Revert beside the name; it stays at the top. */}
+                <span className={compact ? "contents @max-3xl:hidden" : "contents"}>
+                  <EditorRevertButton state={saveState} />
+                </span>
                 <EditorSaveButton
                   label={localizeUi("ui.noodle.noodlehome.save")}
                   onClick={() => void saveState.requestSave()}
