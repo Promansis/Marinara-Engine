@@ -3494,7 +3494,7 @@
   "editor.tabs.agentPackage": "Agent settings",
   "editor.tabs.agentPrompt": "Prompt template",
   "editor.tabs.agentPromptSection": "Add as prompt section",
-  "editor.tabs.agentResult": "Result type",
+  "editor.tabs.agentResult": "Abilities and result",
   "editor.tabs.agentSecretPlot": "Secret plot",
   "editor.tabs.agentTiming": "Timing",
   "editor.tabs.agentTools": "Tools",

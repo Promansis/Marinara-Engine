@@ -829,7 +829,7 @@ const AGENT_SECTIONS = [
   },
   {
     id: "result",
-    label: "Result type",
+    label: "Abilities and result",
     labelKey: "editor.tabs.agentResult",
     icon: Sparkles,
     group: AGENT_SECTION_GROUPS.does,
