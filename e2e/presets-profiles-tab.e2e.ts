@@ -220,3 +220,69 @@ test("the profile editor shows its sections, save state and where the profile ap
     await request.delete(`/api/chats/${chat.id}`);
   }
 });
+
+test("a new profile page locks its mode while saving, then becomes the saved profile", async ({
+  page,
+  request,
+}, testInfo) => {
+  const suffix = `${testInfo.project.name}-${Date.now().toString(36)}`;
+  const created = `Created profile ${suffix}`;
+
+  await seedUIState(page, {
+    hasCompletedOnboarding: true,
+    sidebarOpen: false,
+    rightPanelOpen: false,
+    chatHelpSeenModes: ["roleplay", "conversation", "game"],
+  });
+  await page.addInitScript((seen) => localStorage.setItem("marinara:whats-new:seen-version", seen), version);
+  // Hold the create request open so the page is still saving while the test pokes at it.
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/chat-presets", async (route) => {
+    if (route.request().method() === "POST") await gate;
+    await route.continue();
+  });
+  try {
+    await page.goto("/");
+    const skip = page.getByRole("button", { name: "Skip", exact: true });
+    if (await skip.isVisible()) await skip.click();
+    await clickTopbarPanel(page, "presets");
+    await page.getByRole("button", { name: "Profiles", exact: true }).click();
+    const create = page.getByRole("button", { name: "Create settings profile" }).first();
+    await create.click();
+
+    const title = page.locator(".mari-editor-title-input");
+    const header = page.locator(".mari-editor-header");
+    const status = page.locator(".mari-editor-status");
+    const modes = page.locator(".mari-editor-shell").getByRole("group", { name: "Chat mode" });
+    await expect(title).toHaveValue("New profile");
+    // The mode is profile-wide, so the picker sits above the sections, not inside the first one.
+    await expect(
+      page.locator('.mari-editor-shell [data-editor-section="chat"]').getByRole("group", { name: "Chat mode" }),
+    ).toHaveCount(0);
+
+    await title.fill(created);
+    await modes.getByRole("button", { name: "Conversation" }).click();
+    await header.getByRole("button", { name: "Save", exact: true }).click();
+    // While the create request is pending the other mode can't be picked.
+    await expect(modes.getByRole("button", { name: "Roleplay" })).toBeDisabled();
+    release();
+    await expect(status).toHaveAttribute("data-state", "saved");
+    await expect
+      .poll(async () => (await listProfiles(request)).find((p) => p.name === created)?.mode)
+      .toBe("conversation");
+    // Once saved the page is that profile: the mode picker is gone and the name stays.
+    await expect(modes).toHaveCount(0);
+    await expect(title).toHaveValue(created);
+
+    // New afterwards starts a blank profile instead of continuing the one just created.
+    if (!(await create.isVisible())) await clickTopbarPanel(page, "presets");
+    await create.click();
+    await expect(title).toHaveValue("New profile");
+  } finally {
+    release();
+    for (const p of await listProfiles(request)) {
+      if (p.name.includes(suffix)) await request.delete(`/api/chat-presets/${p.id}`);
+    }
+  }
+});

@@ -427,15 +427,28 @@ function ChatProfileBuilderBody({
       createdRef.current = result;
     }
     if (variant === "page" && makeDefault) {
-      if (!isActiveNow) await setActive.mutateAsync(result.id);
+      if (!isActiveNow) {
+        try {
+          await setActive.mutateAsync(result.id);
+        } catch (error) {
+          // The profile itself is saved; say which part failed, and savePage keeps this one toast.
+          toast.error(t("chat.settingsProfile.builder.defaultFailed"));
+          reportedRef.current = true;
+          throw error;
+        }
+      }
       // The request is done: from here "Use for new chats" shows the profile's own state.
       setMakeDefault(false);
       savedSnapshot.current = snapshotOf(false);
     } else savedSnapshot.current = snapshot;
     return result;
   };
-  /** The page's save, also run on leave. Resolves the profile's id on success, so the save state can name it. */
-  const savePage = async (): Promise<string | false> => {
+  const reportedRef = useRef(false);
+  /**
+   * The page's save, also run on leave (which leaves `notify` off: the page is closing, so the host must not swap
+   * the open profile under that leave). Resolves the profile's id on success, so the save state can name it.
+   */
+  const savePage = async (notify = true): Promise<string | false> => {
     if (!trimmedName) {
       // Stay on the page, but say why: a silent refusal looks like a dead Back button.
       toast.error(t("chat.settingsProfile.builder.nameRequired"));
@@ -445,14 +458,15 @@ function ChatProfileBuilderBody({
       // Not `onSaved?.(await persist())`: an absent onSaved would skip the save itself.
       const result = await persist();
       setSaved(result);
-      onSaved?.(result);
+      if (notify) onSaved?.(result);
       return result.id;
     } catch {
-      toast.error(t("chat.settingsProfile.saveFailed"));
+      if (!reportedRef.current) toast.error(t("chat.settingsProfile.saveFailed"));
+      reportedRef.current = false;
       return false;
     }
   };
-  const saveOnLeave = async () => (await savePage()) !== false;
+  const saveOnLeave = async () => (await savePage(false)) !== false;
   const saving = createPreset.isPending || saveSettings.isPending || renamePreset.isPending || setActive.isPending;
   const revertDraft = () => {
     const [savedName, savedMode, savedSettings, savedDefault] = JSON.parse(savedSnapshot.current) as [
@@ -472,7 +486,7 @@ function ChatProfileBuilderBody({
     // A profile that was never saved counts as unsaved, so Save and Ctrl+S create it. Leaving still goes by `dirty`.
     dirty: dirty || (variant === "page" && !liveProfile),
     saving: saving || busy,
-    save: savePage,
+    save: () => savePage(),
     revert: revertDraft,
     enabled: variant === "page",
   });
@@ -880,7 +894,7 @@ function ChatProfileBuilderBody({
             mode === value && "mari-chrome-control--selected",
           )}
           aria-pressed={mode === value}
-          disabled={busy}
+          disabled={busy || saving}
           onClick={() => {
             if (value === mode) return;
             // Keep the slots both modes share; drop only what the new mode can't hold.
@@ -966,9 +980,9 @@ function ChatProfileBuilderBody({
             </>
           }
         >
+          {!savedProfile && modePicker}
           {GROUPS.map((group, index) => (
             <EditorSection key={group.label} id={SECTIONS[index]!.id} className="flex flex-col gap-2">
-              {index === 0 && !savedProfile && modePicker}
               {groupRows(group)}
             </EditorSection>
           ))}
