@@ -5,6 +5,12 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { generateClientId } from "../lib/utils";
 import {
+  DEFAULT_MESSAGE_ACTION_PINS,
+  normalizeMessageActionPins,
+  type MessageActionMode,
+  type MessageActionPins,
+} from "../lib/message-action-pins";
+import {
   activeSeasonalMariPack,
   getMariAppearancePack,
   mariSeasonKey,
@@ -196,6 +202,8 @@ export function normalizeRoleplayChatPosition(value: unknown): RoleplayChatPosit
 export function normalizeRoleplayChatWidthPercent(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(40, Math.min(100, Math.round(value))) : null;
 }
+/** Conversation's bubble and message box widths share Roleplay's 40–100% range; null keeps the default width. */
+export const normalizeConversationWidthPercent = normalizeRoleplayChatWidthPercent;
 export type GameDialogueDisplayMode = "classic" | "stacked";
 /** How much of the chat list shows each chat's background as a row banner. */
 export type ChatListBackgroundMode = "hover" | "always" | "off";
@@ -782,6 +790,10 @@ export interface UIState {
   compactAppHeader: boolean;
   /** Desktop: the top bar spans the whole window above the sidebar and docked windows, which start below it. */
   fullWidthTopBar: boolean;
+  /** Phones: the Chat Settings button sits in the top bar instead of floating over the chat. */
+  chatSettingsInTopBar: boolean;
+  /** Phones, Roleplay: the World State icons sit in the top bar instead of the strip over the chat. */
+  worldStateInTopBar: boolean;
   /** All installed apps start pinned; only explicit hides need to be saved. */
   hiddenHomeTabIds: string[];
   homeTabOrder: string[];
@@ -789,6 +801,8 @@ export interface UIState {
   toggleHomeTabPin: (id: string) => void;
   setCompactAppHeader: (compact: boolean) => void;
   setFullWidthTopBar: (fullWidth: boolean) => void;
+  setChatSettingsInTopBar: (inTopBar: boolean) => void;
+  setWorldStateInTopBar: (inTopBar: boolean) => void;
   sidebarOpen: boolean;
   /** Transient: a fight on a board hides the chat list while its screen is up. `sidebarOpen` stays the
    *  player's own choice; what is drawn is `selectSidebarShown`. Opening or closing the list clears it. */
@@ -814,6 +828,7 @@ export interface UIState {
   trackerPanelCollapsedSections: TrackerPanelCollapsedSections;
   trackerPanelSectionOrder: TrackerPanelSectionOrder;
   settingsTab: string;
+  settingsShowAll: boolean;
   /** A page of the Connections panel ("device:local-model", ...) that a button elsewhere asked to open. Not saved. */
   connectionsPanelPage: string | null;
   /** Transient control id that the Settings panel should reveal and focus. */
@@ -1207,6 +1222,10 @@ export interface UIState {
   alwaysDisplayConversationSwipeMenu: boolean;
   alwaysDisplayRoleplaySwipeMenu: boolean;
   conversationAvatarShape: ConversationAvatarShape;
+  /** Widest a Conversation bubble may get on wide screens, as a % of the chat area. Null keeps the 32rem cap. */
+  conversationBubbleWidthPercent: number | null;
+  /** Width of Conversation's message box on wide screens, as a % of the chat area. Null keeps the full width. */
+  conversationMessageBoxWidthPercent: number | null;
   showTimestamps: boolean;
   showModelName: boolean;
   showTokenUsage: boolean;
@@ -1376,6 +1395,7 @@ export interface UIState {
   conversationMobileNotifications: boolean;
   generationBrowserNotifications: boolean;
   generationMobileNotifications: boolean;
+  notificationsWhenFocused: boolean;
 
   // ── Custom Conversation Prompt ──
   /** User's custom default system prompt for new conversations (null = built-in default). */
@@ -1429,6 +1449,8 @@ export interface UIState {
   recentModelPicks: RecentModelPick[];
   /** The Quick Switcher's Starred order across accounts (`starOrderKey`s, #10468); synced, so every device agrees. */
   starredModelOrder: string[];
+  /** Message actions shown on the bar per chat mode, in order; the rest sit under More. Synced. */
+  messageActionPins: MessageActionPins;
   /** The pane each model picker last showed on this device, by place (#10468): Starred, an account or a folder. */
   switcherPanes: Record<string, SwitcherPaneMemory>;
   /** Model rows show what a model costs ("Included", "2x", "Free"). */
@@ -1487,7 +1509,7 @@ export interface UIState {
    * Transient (Q2): the omnibar's settings view is open; `controlId` names the setting to scroll
    * to and focus. Main Settings, search rows and Mari's links open it through `openOmnibarSettings`.
    */
-  omnibarSettings: { controlId: string | null } | null;
+  omnibarSettings: { controlId: string | null; returnToSettings: boolean } | null;
   /** Transient: Mari's pane in the omnibar is open and showing her, so her result counts as seen (P3). */
   mariPaneVisible: boolean;
 
@@ -1521,6 +1543,7 @@ export interface UIState {
   closeRightPanel: () => void;
   toggleRightPanel: (panel: Panel) => void;
   setSettingsTab: (tab: string) => void;
+  setSettingsShowAll: (showAll: boolean) => void;
   setActiveEditorField: (field: { id: string; label: string } | null) => void;
   setMariFieldDraft: (draft: UIState["mariFieldDraft"]) => void;
   revealMariField: (entityId: string, path: string, options?: { scroll?: boolean }) => void;
@@ -1775,6 +1798,8 @@ export interface UIState {
   setAlwaysDisplayConversationSwipeMenu: (v: boolean) => void;
   setAlwaysDisplayRoleplaySwipeMenu: (v: boolean) => void;
   setConversationAvatarShape: (v: ConversationAvatarShape) => void;
+  setConversationBubbleWidthPercent: (v: number | null) => void;
+  setConversationMessageBoxWidthPercent: (v: number | null) => void;
   setShowTimestamps: (v: boolean) => void;
   setShowModelName: (v: boolean) => void;
   setShowTokenUsage: (v: boolean) => void;
@@ -1860,7 +1885,7 @@ export interface UIState {
   setCenterCompact: (v: boolean) => void;
   requestChatModeShortcut: (mode: ChatModeShortcut) => void;
   setOmnibarOpen: (open: boolean) => void;
-  openOmnibarSettings: (controlId?: string | null) => void;
+  openOmnibarSettings: (controlId?: string | null, returnToSettings?: boolean) => void;
   closeOmnibarSettings: () => void;
   setMariPaneVisible: (visible: boolean) => void;
   setVisualTheme: (v: VisualTheme) => void;
@@ -1876,6 +1901,7 @@ export interface UIState {
   setConversationMobileNotifications: (v: boolean) => void;
   setGenerationBrowserNotifications: (v: boolean) => void;
   setGenerationMobileNotifications: (v: boolean) => void;
+  setNotificationsWhenFocused: (v: boolean) => void;
   setCustomConversationPrompt: (v: string | null) => void;
   setScheduleGenerationPreferences: (v: string) => void;
   setConversationTimeZone: (v: string) => void;
@@ -1911,6 +1937,7 @@ export interface UIState {
   toggleConnectionCollapsed: (id: string) => void;
   rememberModelPick: (pick: RecentModelPick) => void;
   setStarredModelOrder: (keys: string[]) => void;
+  setMessageActionPins: (mode: MessageActionMode, ids: string[]) => void;
   rememberSwitcherPane: (place: string, memory: SwitcherPaneMemory) => void;
   setShowCostBadges: (v: boolean) => void;
   setConnectionsGroupBy: (v: "connection" | "folder") => void;
@@ -2160,6 +2187,8 @@ export function pickSyncedSettings(state: UIState) {
     showHomeBrowserAddressBar: state.showHomeBrowserAddressBar,
     compactAppHeader: state.compactAppHeader,
     fullWidthTopBar: state.fullWidthTopBar,
+    chatSettingsInTopBar: state.chatSettingsInTopBar,
+    worldStateInTopBar: state.worldStateInTopBar,
     hiddenHomeTabIds: state.hiddenHomeTabIds,
     homeTabOrder: state.homeTabOrder,
     sidebarOpen: state.sidebarOpen,
@@ -2235,6 +2264,8 @@ export function pickSyncedSettings(state: UIState) {
     alwaysDisplayConversationSwipeMenu: state.alwaysDisplayConversationSwipeMenu,
     alwaysDisplayRoleplaySwipeMenu: state.alwaysDisplayRoleplaySwipeMenu,
     conversationAvatarShape: state.conversationAvatarShape,
+    conversationBubbleWidthPercent: normalizeConversationWidthPercent(state.conversationBubbleWidthPercent),
+    conversationMessageBoxWidthPercent: normalizeConversationWidthPercent(state.conversationMessageBoxWidthPercent),
     showTimestamps: state.showTimestamps,
     showModelName: state.showModelName,
     showTokenUsage: state.showTokenUsage,
@@ -2332,6 +2363,7 @@ export function pickSyncedSettings(state: UIState) {
     connectionsUpgradeNoteDismissed: state.connectionsUpgradeNoteDismissed,
     connectionsCollapsed: state.connectionsCollapsed,
     starredModelOrder: state.starredModelOrder,
+    messageActionPins: state.messageActionPins,
     showCostBadges: state.showCostBadges,
     connectionsGroupBy: state.connectionsGroupBy,
     connectionsPanelTab: state.connectionsPanelTab,
@@ -2353,6 +2385,7 @@ export function pickSyncedSettings(state: UIState) {
     conversationMobileNotifications: state.conversationMobileNotifications,
     generationBrowserNotifications: state.generationBrowserNotifications,
     generationMobileNotifications: state.generationMobileNotifications,
+    notificationsWhenFocused: state.notificationsWhenFocused,
     customConversationPrompt: state.customConversationPrompt,
     scheduleGenerationPreferences: state.scheduleGenerationPreferences,
     conversationTimeZone: state.conversationTimeZone,
@@ -2735,6 +2768,8 @@ export function pickPersistedUIState(current: UIState) {
     showHomeBrowserAddressBar: state.showHomeBrowserAddressBar,
     compactAppHeader: state.compactAppHeader,
     fullWidthTopBar: state.fullWidthTopBar,
+    chatSettingsInTopBar: state.chatSettingsInTopBar,
+    worldStateInTopBar: state.worldStateInTopBar,
     hiddenHomeTabIds: state.hiddenHomeTabIds,
     homeTabOrder: state.homeTabOrder,
     sidebarOpen: state.sidebarOpen,
@@ -2747,6 +2782,7 @@ export function pickPersistedUIState(current: UIState) {
     rightPanel: state.rightPanel,
     sidebarSide: state.sidebarSide,
     settingsTab: state.settingsTab,
+    settingsShowAll: state.settingsShowAll,
     characterDetailId: state.characterDetailId,
     lorebookDetailId: state.lorebookDetailId,
     presetDetailId: state.presetDetailId,
@@ -2885,6 +2921,8 @@ export function pickPersistedUIState(current: UIState) {
     alwaysDisplayConversationSwipeMenu: state.alwaysDisplayConversationSwipeMenu,
     alwaysDisplayRoleplaySwipeMenu: state.alwaysDisplayRoleplaySwipeMenu,
     conversationAvatarShape: state.conversationAvatarShape,
+    conversationBubbleWidthPercent: normalizeConversationWidthPercent(state.conversationBubbleWidthPercent),
+    conversationMessageBoxWidthPercent: normalizeConversationWidthPercent(state.conversationMessageBoxWidthPercent),
     showTimestamps: state.showTimestamps,
     showModelName: state.showModelName,
     showTokenUsage: state.showTokenUsage,
@@ -2980,6 +3018,7 @@ export function pickPersistedUIState(current: UIState) {
     connectionsUpgradeNoteDismissed: state.connectionsUpgradeNoteDismissed,
     connectionsCollapsed: state.connectionsCollapsed,
     starredModelOrder: state.starredModelOrder,
+    messageActionPins: state.messageActionPins,
     // This device only: pickSyncedSettings leaves them out.
     recentModelPicks: state.recentModelPicks,
     switcherPanes: state.switcherPanes,
@@ -3007,6 +3046,7 @@ export function pickPersistedUIState(current: UIState) {
     conversationMobileNotifications: state.conversationMobileNotifications,
     generationBrowserNotifications: state.generationBrowserNotifications,
     generationMobileNotifications: state.generationMobileNotifications,
+    notificationsWhenFocused: state.notificationsWhenFocused,
     customConversationPrompt: state.customConversationPrompt,
     scheduleGenerationPreferences: state.scheduleGenerationPreferences,
     conversationTimeZone: state.conversationTimeZone,
@@ -3040,6 +3080,8 @@ export const useUIStore = create<UIState>()(
         showHomeBrowserAddressBar: true,
         compactAppHeader: false,
         fullWidthTopBar: false,
+        chatSettingsInTopBar: false,
+        worldStateInTopBar: false,
         hiddenHomeTabIds: [],
         homeTabOrder: [],
         setHomeTabOrder: (ids) => set({ homeTabOrder: normalizePanelStringArray(ids) }),
@@ -3051,6 +3093,8 @@ export const useUIStore = create<UIState>()(
           })),
         setCompactAppHeader: (compactAppHeader) => set({ compactAppHeader }),
         setFullWidthTopBar: (fullWidthTopBar) => set({ fullWidthTopBar }),
+        setChatSettingsInTopBar: (chatSettingsInTopBar) => set({ chatSettingsInTopBar }),
+        setWorldStateInTopBar: (worldStateInTopBar) => set({ worldStateInTopBar }),
         sidebarOpen: true,
         sidebarHiddenForFight: false,
         sidebarWidth: 320,
@@ -3073,6 +3117,7 @@ export const useUIStore = create<UIState>()(
         trackerPanelCollapsedSections: {},
         trackerPanelSectionOrder: [...TRACKER_DATA_PANEL_SECTIONS],
         settingsTab: "general",
+        settingsShowAll: false,
         connectionsPanelPage: null,
         activeEditorField: null,
         connectionTestFailures: {},
@@ -3276,6 +3321,8 @@ export const useUIStore = create<UIState>()(
         alwaysDisplayConversationSwipeMenu: true,
         alwaysDisplayRoleplaySwipeMenu: true,
         conversationAvatarShape: "circle" as ConversationAvatarShape,
+        conversationBubbleWidthPercent: null,
+        conversationMessageBoxWidthPercent: null,
         showTimestamps: false,
         showModelName: false,
         showTokenUsage: false,
@@ -3370,6 +3417,7 @@ export const useUIStore = create<UIState>()(
         conversationMobileNotifications: false,
         generationBrowserNotifications: false,
         generationMobileNotifications: false,
+        notificationsWhenFocused: false,
         customConversationPrompt: null,
         scheduleGenerationPreferences: "",
         conversationTimeZone: detectConversationTimeZone(),
@@ -3391,6 +3439,7 @@ export const useUIStore = create<UIState>()(
         connectionsCollapsed: [],
         recentModelPicks: [],
         starredModelOrder: [],
+        messageActionPins: normalizeMessageActionPins(DEFAULT_MESSAGE_ACTION_PINS),
         switcherPanes: {},
         showCostBadges: true,
         connectionsGroupBy: "connection",
@@ -3563,6 +3612,7 @@ export const useUIStore = create<UIState>()(
           }),
 
         setSettingsTab: (tab) => set({ settingsTab: tab }),
+        setSettingsShowAll: (showAll) => set({ settingsShowAll: showAll }),
         setActiveEditorField: (field) => set({ activeEditorField: field }),
         setMariFieldDraft: (draft) => set({ mariFieldDraft: draft }),
         revealMariField: (entityId, path, options) => set({ mariRevealField: { entityId, path, ...options } }),
@@ -4129,11 +4179,14 @@ export const useUIStore = create<UIState>()(
           if (open && !get().omnibarOpen && get().debugMode) markOmnibarOpenStart();
           set(open ? { omnibarOpen: true } : { omnibarOpen: false, omnibarSettings: null, mariFieldDraft: null });
         },
-        openOmnibarSettings: (controlId = null) => {
+        openOmnibarSettings: (controlId = null, returnToSettings = false) => {
           if (!get().omnibarOpen && get().debugMode) markOmnibarOpenStart();
-          set({ omnibarOpen: true, omnibarSettings: { controlId } });
+          set({ omnibarOpen: true, omnibarSettings: { controlId, returnToSettings } });
         },
-        closeOmnibarSettings: () => set({ omnibarSettings: null }),
+        closeOmnibarSettings: () => {
+          if (get().omnibarSettings?.returnToSettings) get().setOmnibarOpen(false);
+          else set({ omnibarSettings: null });
+        },
         setMariPaneVisible: (visible) => set({ mariPaneVisible: visible }),
 
         // Settings actions
@@ -4213,6 +4266,10 @@ export const useUIStore = create<UIState>()(
         setAlwaysDisplayConversationSwipeMenu: (v) => set({ alwaysDisplayConversationSwipeMenu: v }),
         setAlwaysDisplayRoleplaySwipeMenu: (v) => set({ alwaysDisplayRoleplaySwipeMenu: v }),
         setConversationAvatarShape: (v) => set({ conversationAvatarShape: normalizeConversationAvatarShape(v) }),
+        setConversationBubbleWidthPercent: (v) =>
+          set({ conversationBubbleWidthPercent: normalizeConversationWidthPercent(v) }),
+        setConversationMessageBoxWidthPercent: (v) =>
+          set({ conversationMessageBoxWidthPercent: normalizeConversationWidthPercent(v) }),
         setShowTimestamps: (v) => set({ showTimestamps: v }),
         setShowModelName: (v) => set({ showModelName: v }),
         setShowTokenUsage: (v) => set({ showTokenUsage: v }),
@@ -4394,6 +4451,8 @@ export const useUIStore = create<UIState>()(
             sidebarSide: "right" as SidebarSide,
             compactAppHeader: false,
             fullWidthTopBar: false,
+            chatSettingsInTopBar: false,
+            worldStateInTopBar: false,
             trackerPanelEnabled: true,
             trackerPanelOpen: false,
             trackerPanelOpenByChatId: {},
@@ -4454,6 +4513,8 @@ export const useUIStore = create<UIState>()(
             chatWidgetApplyColors: false,
             conversationMessageStyle: "classic" as ConversationMessageStyle,
             conversationAvatarShape: "circle" as ConversationAvatarShape,
+            conversationBubbleWidthPercent: null,
+            conversationMessageBoxWidthPercent: null,
             chatFontColor: "",
             defaultDialogueColor: "",
             chatChromeTextColor: "",
@@ -4507,6 +4568,7 @@ export const useUIStore = create<UIState>()(
         setConversationMobileNotifications: (v) => set({ conversationMobileNotifications: v }),
         setGenerationBrowserNotifications: (v) => set({ generationBrowserNotifications: v }),
         setGenerationMobileNotifications: (v) => set({ generationMobileNotifications: v }),
+        setNotificationsWhenFocused: (v) => set({ notificationsWhenFocused: v }),
         setCustomConversationPrompt: (v) => set({ customConversationPrompt: v }),
         setScheduleGenerationPreferences: (v) => set({ scheduleGenerationPreferences: v }),
         setConversationTimeZone: (v) => set({ conversationTimeZone: normalizeConversationTimeZone(v) }),
@@ -4589,6 +4651,10 @@ export const useUIStore = create<UIState>()(
         rememberModelPick: (pick) =>
           set((state) => ({ recentModelPicks: addRecentModelPick(state.recentModelPicks, pick) })),
         setStarredModelOrder: (keys) => set({ starredModelOrder: normalizeStarredModelOrder(keys) }),
+        setMessageActionPins: (mode, ids) =>
+          set((state) => ({
+            messageActionPins: normalizeMessageActionPins({ ...state.messageActionPins, [mode]: ids }),
+          })),
         rememberSwitcherPane: (place, memory) =>
           set((state) => ({ switcherPanes: { ...state.switcherPanes, [place]: memory } })),
         setShowCostBadges: (v) => set({ showCostBadges: v }),
@@ -5349,6 +5415,7 @@ export const useUIStore = create<UIState>()(
                 : [],
           lorebookPanelExcludedTags: normalizePanelStringArray(persisted.lorebookPanelExcludedTags),
           lorebookPanelTagMode: persisted.lorebookPanelTagMode === "any" ? "any" : "all",
+          settingsShowAll: persisted.settingsShowAll === true,
           mariFloating: persisted.mariFloating === true,
           mariFloatRect: normalizeMariFloatRect(persisted.mariFloatRect),
           mariFloatZone: isMariFloatZone(persisted.mariFloatZone) ? persisted.mariFloatZone : null,
@@ -5380,6 +5447,7 @@ export const useUIStore = create<UIState>()(
             ? addRecentModelPick(persisted.recentModelPicks)
             : [],
           starredModelOrder: normalizeStarredModelOrder(persisted.starredModelOrder),
+          messageActionPins: normalizeMessageActionPins(persisted.messageActionPins),
           switcherPanes: normalizeSwitcherPanes(persisted.switcherPanes),
           connectionTestFailures:
             persisted.connectionTestFailures && typeof persisted.connectionTestFailures === "object"
@@ -5405,6 +5473,10 @@ export const useUIStore = create<UIState>()(
           // One sidebar: a chat list saved open beside a panel (the old two-sidebar layout) gives the panel its place.
           ...(persisted.rightPanelOpen === true && persisted.sidebarOpen === true ? { sidebarOpen: false } : {}),
           roleplayChatWidthPercent: normalizeRoleplayChatWidthPercent(persisted.roleplayChatWidthPercent),
+          conversationBubbleWidthPercent: normalizeConversationWidthPercent(persisted.conversationBubbleWidthPercent),
+          conversationMessageBoxWidthPercent: normalizeConversationWidthPercent(
+            persisted.conversationMessageBoxWidthPercent,
+          ),
           chatWidgetFont: normalizeChatWidgetFont(persisted.chatWidgetFont),
           chatWidgetShape: normalizeChatWidgetShape(persisted.chatWidgetShape),
           chatWidgetButtonSize: normalizeChatWidgetButtonSize(persisted.chatWidgetButtonSize),
